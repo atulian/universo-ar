@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { RecordEntry } from '../../shared/types'
 import { GAMES } from '../../shared/games'
 import { go } from '../app/controller'
+import { fetchRecords } from '../net/records'
 import { useStore } from '../state/store'
 import { GameArt } from '../ui/GameArt'
 import { Icon } from '../ui/icons'
@@ -20,9 +21,8 @@ export function Records(): ReactElement {
     let alive = true
     setList(null)
     setError(false)
-    fetch(`/api/records?game=lab&mode=${mode}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: { records: RecordEntry[] }) => alive && setList(d.records))
+    fetchRecords('lab', mode)
+      .then((records) => alive && setList(records))
       .catch(() => alive && setError(true))
     return () => {
       alive = false

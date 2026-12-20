@@ -14,6 +14,13 @@ type Listener = (msg: ServerMessage) => void
 
 const ID_KEY = 'uar.identity'
 
+let socketFactory: (url: string) => WebSocket = (url) => new WebSocket(url)
+
+/** Reemplaza el transporte (la vista previa usa un servidor dentro de la misma página). */
+export function setSocketFactory(f: (url: string) => WebSocket): void {
+  socketFactory = f
+}
+
 export class NetClient {
   status: ConnStatus = 'idle'
   playerId = ''
@@ -61,7 +68,7 @@ export class NetClient {
     this.setStatus(this.attempt > 0 ? 'reconnecting' : 'connecting')
     let ws: WebSocket
     try {
-      ws = new WebSocket(this.url)
+      ws = socketFactory(this.url)
     } catch {
       this.scheduleRetry()
       return

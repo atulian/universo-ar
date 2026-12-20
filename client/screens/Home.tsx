@@ -56,6 +56,11 @@ export function Home(): ReactElement {
             </button>
           </div>
           {conn === 'offline' && <p className="badge badge--stop">Sin conexión con el servidor. Reintentando…</p>}
+          {__LOCAL_SERVER__ && (
+            <p className="preview-note">
+              Vista previa en una sola página: jugás solo, con la vista 3D y sin cámara. Para jugar en realidad aumentada con otros teléfonos hace falta publicar el servidor.
+            </p>
+          )}
         </div>
       </section>
 

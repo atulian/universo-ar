@@ -11,10 +11,20 @@ export function assetUrl(path: string): string {
   return `${import.meta.env.BASE_URL}${path.replace(/^\//, '')}`
 }
 
+/**
+ * En la vista previa de una sola página no se pueden servir archivos .glb: el robot viaja
+ * dentro del código (base64) y se interpreta sin descargar nada.
+ */
+async function loadInlineRobot(): Promise<GLTF> {
+  const { default: b64 } = await import('virtual:robot-glb')
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  return loader.parseAsync(bin.buffer, '')
+}
+
 export function loadGLTF(path: string): Promise<GLTF> {
   let p = cache.get(path)
   if (!p) {
-    p = loader.loadAsync(assetUrl(path))
+    p = __LOCAL_SERVER__ && path === 'models/robot.glb' ? loadInlineRobot() : loader.loadAsync(assetUrl(path))
     cache.set(path, p)
     p.catch(() => cache.delete(path))
   }

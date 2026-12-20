@@ -1641,3 +1641,12 @@ input[type='range'] {
     height: 68px;
   }
 }
+
+/* Aviso de la vista previa de una sola página. */
+.preview-note {
+  font-size: var(--t-s);
+  color: var(--paper-dim);
+  border-left: 3px solid var(--signal);
+  padding: 4px 0 4px 12px;
+  max-width: 60ch;
+}
