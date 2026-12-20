@@ -1,0 +1,12 @@
+{
+  "name": "Universo AR",
+  "short_name": "Universo AR",
+  "description": "Juegos multijugador en realidad aumentada desde el navegador.",
+  "lang": "es",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#10112e",
+  "theme_color": "#10112e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

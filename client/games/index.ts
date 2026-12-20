@@ -1,0 +1,29 @@
+// Registro de juegos del cliente. Para sumar un juego: escena + HUD + entrada en esta lista
+// (y su simulación en server/games). El resto de la plataforma no cambia.
+
+import type { ComponentType } from 'react'
+import type { RoomState } from '../../shared/types'
+import type { ClientGame, GameContext } from './types'
+import { LabGame } from './lab/LabGame'
+import { LabHud } from './lab/LabHud'
+
+export interface HudProps {
+  game: ClientGame
+  room: RoomState
+  playerId: string
+  phase: 'top' | 'bottom' | 'center'
+}
+
+export interface ClientGameDef {
+  id: string
+  create(ctx: GameContext): ClientGame
+  Hud: ComponentType<HudProps>
+}
+
+const REGISTRY: Record<string, ClientGameDef> = {
+  lab: { id: 'lab', create: (ctx) => new LabGame(ctx), Hud: LabHud },
+}
+
+export function getClientGame(id: string): ClientGameDef | null {
+  return REGISTRY[id] ?? null
+}

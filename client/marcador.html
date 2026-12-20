@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Universo AR, hoja de calibración</title>
+    <style>
+      @page { size: A4 landscape; margin: 0; }
+      html, body { margin: 0; background: #fff; }
+      #hoja svg { width: 297mm; height: 210mm; display: block; }
+      @media screen {
+        body { background: #10112e; padding: 16px; font-family: system-ui, sans-serif; color: #eef0ff; }
+        #hoja svg { width: 100%; height: auto; max-width: 1100px; margin: 0 auto; background: #fff; }
+        p { text-align: center; }
+      }
+      @media print { p { display: none; } }
+    </style>
+  </head>
+  <body>
+    <p>Imprimí esta página en A4 apaisada al 100 % (tamaño real).</p>
+    <div id="hoja"></div>
+    <script type="module" src="./marcador.ts"></script>
+  </body>
+</html>

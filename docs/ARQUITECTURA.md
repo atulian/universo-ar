@@ -1,0 +1,270 @@
+# Universo AR — Arquitectura técnica
+
+Plataforma web de videojuegos multijugador en realidad aumentada. Funciona desde el
+navegador del teléfono, sin instalar nada. Varias personas miran la misma mesa, pared o
+techo y ven el mismo mundo 3D en el mismo lugar físico.
+
+Este documento explica qué tecnologías se eligieron y por qué, cómo están separados los
+módulos y qué está hecho y probado en cada fase. Las afirmaciones sobre dispositivos
+siempre distinguen entre **probado en teléfono físico**, **probado en simulación** y
+**sin probar**.
+
+---
+
+## 1. Decisión central: cómo se comparte el espacio entre teléfonos
+
+### El problema
+
+Que todos los teléfonos reciban las mismas coordenadas no alcanza. Cada teléfono tiene que
+saber **dónde está él** respecto de un punto físico común. Sin esa referencia, cada uno
+ubicaría el mundo en un lugar distinto de la mesa.
+
+### Opciones evaluadas
+
+| Tecnología | Android Chrome | iPhone Safari | Referencia compartida entre teléfonos | Veredicto |
+| --- | --- | --- | --- | --- |
+| **WebXR `immersive-ar`** (ARCore) | Sí | **No** (Safari en iPhone no expone WebXR AR) | No hay anclas compartidas en la web. Cada teléfono tiene su propio origen | Excluye iPhone. Sirve como **mejora futura** en Android |
+| WebXR image tracking | Solo con flag experimental | No | Sí, con una imagen común | No usable en producción |
+| **AR.js** (ARToolKit) | Sí | Sí | Sí (marcador) | Funciona, pero la base de código es vieja y la integración con Three.js actual es rígida |
+| **MindAR** (seguimiento de imagen natural) | Sí | Sí | Sí (imagen) | Robusto pero pesado (TensorFlow.js) y lento en gama media. Controla su propio render |
+| **Marcador fiducial propio** (ArUco/AprilTag + pose propia) | Sí | Sí | **Sí** | **Elegido para la Fase 1** |
+| Anclas en la nube (8th Wall, Niantic, etc.) | Sí | Sí | Sí | Servicios pagos y cerrados, dependencia externa |
+
+### Lo elegido
+
+**Una hoja impresa con marcadores (tablero de 6 AprilTag) es el origen del mundo.**
+
+1. Cada teléfono abre su cámara con `getUserMedia` (funciona en Safari iOS y Chrome Android).
+2. Un Web Worker detecta los marcadores en cada cuadro (`js-aruco2`, diccionario AprilTag 25h9)
+   y afina las esquinas con precisión subpíxel (ajuste de rectas sobre los bordes).
+3. Con las esquinas de **todos** los marcadores visibles se calcula una homografía del tablero
+   (DLT normalizada). Si un marcador queda tapado, los otros alcanzan.
+4. **Autocalibración de la cámara:** la distancia focal de cada teléfono se estima sola a partir
+   de las homografías (restricciones de ortogonalidad de la rotación). No hace falta saber el
+   modelo de teléfono.
+5. Se obtiene la pose de la cámara respecto de la hoja y se refina minimizando el error de
+   reproyección (Gauss-Newton). Luego se suaviza con un filtro One Euro (quita el temblor sin
+   agregar retraso cuando el teléfono se mueve rápido).
+6. Todo el contenido 3D vive en coordenadas de la hoja. **Como todos los teléfonos ven la misma
+   hoja, todos ubican el mundo en el mismo lugar físico.**
+7. Si la hoja sale de cuadro por un momento, el giroscopio mantiene la orientación (solo si el
+   sistema verificó, mientras veía la hoja, que el giroscopio es coherente con la cámara).
+
+Propiedad útil: con una focal mal estimada, los puntos **sobre** la superficie siguen cayendo
+exactamente en su lugar (la homografía es exacta en el plano). El error solo afecta a objetos
+altos. Por eso el juego sobre una mesa es muy tolerante.
+
+### Mejora prevista (no implementada): modo híbrido en Android
+
+En teléfonos con WebXR + acceso a cámara (Chrome Android con ARCore), la hoja se usaría solo
+una vez para alinear, y después ARCore seguiría el movimiento aunque la hoja no esté a la
+vista. El motor AR ya está diseñado con un `TrackingProvider` intercambiable para agregarlo
+sin tocar los juegos.
+
+### Lo que el sistema NO hace
+
+- No hay seguimiento espacial automático entre teléfonos sin la hoja. La hoja es obligatoria.
+- No detecta superficies sin marcador. "Detectar superficie" significa: con la hoja a la vista
+  y el acelerómetro, el sistema distingue mesa, pared o techo por el ángulo respecto de la
+  gravedad.
+- Las imágenes de la cámara **nunca salen del teléfono**. Solo viajan poses y posiciones.
+
+---
+
+## 2. Vista general
+
+```
+┌──────────────────────── Teléfono (navegador) ────────────────────────┐
+│  UI React (inicio, catálogo, perfil, sala, ajustes)                  │
+│        │                                                             │
+│  Estado global (store)  ◄──── NetClient (WebSocket, reconexión,      │
+│        │                       sincronía de reloj, ping)             │
+│        ▼                                                             │
+│  ARView ─► ARSession ─► CameraSource (getUserMedia)                  │
+│              │          MarkerTracker ─► Worker (detección)          │
+│              │            pose · focal · filtro · giroscopio         │
+│              ▼                                                       │
+│           Engine (Three.js): render, perfiles, sombras, FX, audio    │
+│              │                                                       │
+│           Juego cliente (módulo): escena, interpolación, entrada     │
+└──────────────┼───────────────────────────────────────────────────────┘
+               │ JSON por WebSocket (solo intenciones del jugador)
+┌──────────────▼──────────── Servidor Node.js ─────────────────────────┐
+│  HTTP (sirve la web) · /ws · /api/records                            │
+│  Sesiones (identidad con token HMAC, límite de mensajes)             │
+│  RoomManager ─► Room (fases, anfitrión, reconexión, calibración)     │
+│                   └─► Juego servidor (simulación autoritativa 20 Hz) │
+│  Records (persistencia en disco)                                     │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Un solo servicio Node sirve la web y el WebSocket en el mismo origen. Eso simplifica HTTPS
+(obligatorio para usar la cámara) y el despliegue.
+
+---
+
+## 3. Módulos
+
+```
+universo-ar/
+├── shared/            Código común cliente/servidor
+│   ├── protocol.ts    Mensajes tipados (cliente→servidor y servidor→cliente)
+│   ├── types.ts       Sala, jugador, calibración, superficies
+│   ├── games.ts       Catálogo de juegos (metadatos, modos, límites, superficies)
+│   ├── characters.ts  Personajes y avatares
+│   ├── board.ts       Definición del tablero de marcadores (posiciones en metros)
+│   ├── area.ts        Transformaciones hoja ⇄ área de juego
+│   └── validate.ts    Saneamiento de datos de entrada
+├── server/
+│   ├── index.ts       HTTP + archivos estáticos + WebSocket
+│   ├── Session.ts     Una conexión: identidad, límites, despacho de mensajes
+│   ├── RoomManager.ts Códigos de sala, alta y baja
+│   ├── Room.ts        Fases, anfitrión, listos, reconexión, calibración, bucle de juego
+│   ├── identity.ts    Tokens HMAC (reconexión sin base de datos)
+│   ├── records.ts     Récords por juego y modo
+│   └── games/         Un módulo de simulación por juego (interfaz ServerGame)
+├── client/
+│   ├── net/           NetClient: conexión, reintentos, reloj del servidor
+│   ├── state/         Store global, perfil y ajustes persistentes
+│   ├── ar/            Cámara, worker de detección, pose, focal, filtros, giroscopio,
+│   │                  calibración de superficie
+│   ├── engine/        Render, perfiles gráficos, entorno, partículas, audio, háptica,
+│   │                  carga de modelos, animación
+│   ├── games/         Un módulo cliente por juego (interfaz ClientGame) + registro
+│   └── ui/            Pantallas y componentes
+├── scripts/           Generador del marcador (PDF/SVG), video sintético de prueba
+└── tests/             Unitarias (pose, focal, salas) y E2E con cámara simulada
+```
+
+### Cómo se agrega un juego nuevo
+
+1. Metadatos en `shared/games.ts` (nombre, jugadores mín./máx., superficies, modos).
+2. Simulación en `server/games/<juego>.ts` implementando `ServerGame`.
+3. Escena e interfaz en `client/games/<juego>/` implementando `ClientGame`.
+4. Registrar ambos en `server/games/index.ts` y `client/games/registry.ts`.
+
+Salas, QR, reconexión, calibración, motor AR, render, FX, audio y récords se reutilizan sin cambios.
+
+---
+
+## 4. Multijugador
+
+- **Transporte:** WebSocket (`ws`) con mensajes JSON. Mismo origen que la web.
+- **Autoridad:** el servidor simula el juego. Los clientes solo mandan intenciones
+  ("agarro este objeto", "disparo con este rayo"). El servidor valida y decide.
+- **Identidad:** el servidor entrega `playerId` + `token = HMAC(secreto, playerId)`. El teléfono
+  lo guarda. Al reconectar se valida el token sin base de datos.
+- **Salas:** código corto de 4 letras sin caracteres ambiguos y QR con
+  `https://<sitio>/?sala=CODIGO`. Entre 2 y 10 jugadores; cada juego define su límite.
+- **Fases de la sala:** `lobby → calibrating → playing → results → lobby` (revancha).
+- **Reconexión:** si se corta, el lugar queda reservado 60 s. El cliente reintenta con espera
+  creciente y vuelve a la misma sala y partida. Si se va el anfitrión, el rol pasa a otro jugador.
+- **Sincronía:** el servidor emite el estado a 20 Hz. El cliente interpola con 100 ms de margen
+  sobre el reloj del servidor (estimado por ping). El jugador que arrastra o dispara ve su acción
+  al instante (predicción local) y luego se reconcilia.
+- **Coordenadas en red:** siempre en el sistema del **área de juego** (metros, origen en el centro
+  del área). Así la lógica no depende del marcador.
+- **Protección:** tamaño máximo de mensaje, límite de mensajes por segundo, saneamiento de
+  números/vectores/nombres, validación de permisos (solo el anfitrión inicia, calibra o cierra).
+
+---
+
+## 5. Calibración de superficie
+
+Sistemas de coordenadas:
+
+- **Hoja** (mundo): origen en el centro de la hoja, X a la derecha, Y hacia el borde superior
+  impreso, Z saliendo del papel. Metros.
+- **Área de juego**: origen en el centro del área, **Y = normal de la superficie** (hacia los
+  jugadores), X = ancho del área. Es igual para mesa, pared y techo. Cada calibración guarda
+  además el vector **gravedad** expresado en el área (mesa `(0,-1,0)`, techo `(0,1,0)`, pared en
+  el plano), para los juegos que la necesiten (Wall Climbers).
+
+Flujo del anfitrión:
+
+1. Elegir superficie o "Detectar" (gravedad del teléfono + normal de la hoja).
+2. Apuntar a la hoja hasta que se vea el contorno verde.
+3. Tocar las 4 esquinas del área (rayo desde la cámara al plano de la hoja) o usar el tamaño
+   sugerido.
+4. Ajustar tamaño, rotación y posición con controles y gestos sobre la cuadrícula.
+5. Confirmar: la calibración va al servidor, que la valida y la reparte a todos.
+
+Los demás teléfonos solo tienen que ver la hoja. Cada jugador reporta si está alineado y la
+sala lo muestra. Se puede recalibrar en cualquier momento.
+
+---
+
+## 6. Motor 3D y presentación
+
+- **Three.js** (WebGL 2), cámara del teléfono en un `<video>` de fondo y lienzo transparente
+  encima. Proyección calculada desde la focal estimada y el recorte "cover" de la pantalla.
+- Materiales PBR (`MeshStandardMaterial`/`MeshPhysicalMaterial`) con mapa de entorno generado
+  (PMREM), sin descargar HDR.
+- **Sombras sobre la superficie real:** un plano invisible que solo recibe sombras, para que los
+  objetos virtuales proyecten sombra sobre la mesa física.
+- **Brillo sin posprocesado:** halos aditivos sobre objetos emisivos (funciona sobre el lienzo
+  transparente y es barato en móviles).
+- **Partículas** por instancias con piscinas reutilizables: chispas, humo, anillos de onda,
+  estelas, rayos.
+- **Animación:** modelos glTF con `AnimationMixer` y transiciones suaves entre clips.
+- **Audio:** WebAudio con sonidos sintetizados (sin archivos), audio espacial con el teléfono
+  como oyente. Vibración con `navigator.vibrate` (Android; Safari en iPhone no la soporta).
+
+### Perfiles gráficos
+
+| | Ultra | Alto | Rendimiento |
+| --- | --- | --- | --- |
+| Resolución del lienzo | hasta 2,5× | hasta 1,75× | 1–1,25× |
+| Antialiasing | MSAA | MSAA | No |
+| Sombras | 2048 px, suaves | 1024 px, suaves | 512 px, básicas |
+| Partículas | 100 % | 60 % | 30 % |
+| Detección (lado largo) | 960 px | 800 px | 640 px |
+| Halos y luces extra | Sí | Sí | Reducidos |
+
+El modo **Auto** elige el perfil inicial según la GPU, memoria y núcleos, y mide los cuadros
+por segundo: si no sostiene ~55 FPS baja primero la resolución, luego sombras y partículas.
+La jugabilidad (detección, red, entrada) nunca se recorta para sostener efectos.
+
+---
+
+## 7. Fases
+
+| Fase | Contenido | Estado |
+| --- | --- | --- |
+| 1 | Plataforma, salas, QR, motor AR compartido, calibración, demo "Laboratorio AR" | **En construcción** (ver `PRUEBAS-FASE1.md`) |
+| 2 | Zombie Table Defense | Bloqueada hasta validar la Fase 1 en teléfonos físicos |
+| 3 | Wall Climbers | Bloqueada hasta tener Zombie Table Defense estable |
+
+La demo de la Fase 1 ("Laboratorio AR") incluye:
+
+- Un diorama 3D sobre la mesa con objetos que cualquiera puede mover (incluido un robot animado
+  que camina hasta donde lo llevás).
+- **Fantasmas de cámara:** cada teléfono ve un marcador flotando donde está físicamente el
+  teléfono de cada compañero. Si coincide con el teléfono real, la alineación es correcta.
+- **Señal (ping):** tocás un punto de la mesa y todos ven la señal en ese mismo punto físico.
+- **Disparo de energía:** el rayo sale del teléfono real de quien dispara y todos ven el impacto.
+- **Caza de orbes:** desafío de 60 s con puntajes y récords, para probar la validación de
+  impactos en el servidor (base de la Fase 2).
+
+---
+
+## 8. Despliegue
+
+- Producción: un servicio Node (Docker o nativo) en Render, Fly.io o Railway. Todos dan HTTPS.
+- Desarrollo en red local: Vite con certificado autofirmado (`npm run dev:https`) para que los
+  teléfonos puedan usar la cámara.
+- Persistencia de récords: archivo JSON en disco. En hosts con disco efímero se pierde al
+  reiniciar. El reemplazo previsto es Supabase (Postgres) detrás de la misma interfaz `RecordStore`.
+
+---
+
+## 9. Riesgos conocidos
+
+| Riesgo | Mitigación |
+| --- | --- |
+| La hoja sale de cuadro | Tablero con 6 marcadores, puente con giroscopio, aviso en pantalla |
+| Poca luz o reflejos en la hoja | Umbral adaptativo; recomendar papel mate |
+| Impresión escalada | Regla de 10 cm en la hoja y ajuste de medida real en la calibración |
+| iPhone con cámara que cambia de lente de cerca | La focal se reestima de forma continua |
+| Calentamiento y batería | Detección limitada a 30 Hz, pausa en segundo plano, perfiles |
+| Retraso entre video y modelo (≈1 cuadro) | Filtro One Euro, detección en worker |
