@@ -98,13 +98,17 @@ export function GameScreen(): ReactElement | null {
     const g = def.create(ctx)
     setGame(g)
     // Gancho de diagnóstico para las pruebas automáticas (solo con uar.debug = 1).
-    const debug = DEBUG ? { session, game: g, events: [] as string[] } : null
+    const debug = DEBUG ? { session, game: g, events: [] as string[], log: [] as { time: number; event: unknown }[] } : null
     if (debug) (window as unknown as { __uar: unknown }).__uar = debug
     const offMsg = net.onMessage((m: ServerMessage) => {
       if (m.t === 'snap') g.onSnapshot(m.time, m.state)
       else if (m.t === 'event') {
         g.onEvent(m.time, m.event)
-        debug?.events.push(`${m.event.k}:${m.event.by ?? ''}`)
+        if (debug) {
+          debug.events.push(`${m.event.k}:${m.event.by ?? ''}`)
+          debug.log.push({ time: m.time, event: m.event })
+          if (debug.log.length > 400) debug.log.shift()
+        }
       } else if (m.t === 'poses') g.onPoses(m.poses)
     })
     const offFrame = session.engine.onFrame(({ dt, time }) => g.update(dt, time))
@@ -245,13 +249,13 @@ export function GameScreen(): ReactElement | null {
             <button type="button" className="icon-btn" onClick={() => setMenu(true)} aria-label="Menú de la partida">
               <Icon name="menu" />
             </button>
+            {hud.view !== 'none' && (
+              <div className="glass track-pill" role="status">
+                <span className={`dot${track[1] ? ` dot--${track[1]}` : ''}`} />
+                {hud.view === 'virtual' ? 'Vista 3D sin cámara' : track[0]}
+              </div>
+            )}
           </div>
-          {hud.view !== 'none' && (
-            <div className="glass track-pill" role="status">
-              <span className={`dot${track[1] ? ` dot--${track[1]}` : ''}`} />
-              {hud.view === 'virtual' ? 'Vista 3D sin cámara' : track[0]}
-            </div>
-          )}
           <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end' }}>
             {Hud && game && <Hud game={game} room={room} playerId={playerId} phase="top" />}
           </div>

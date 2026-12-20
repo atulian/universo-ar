@@ -43,11 +43,13 @@ export function Records(): ReactElement {
         <div className="game-card__art" style={{ borderRadius: 'var(--r-l)', overflow: 'hidden', aspectRatio: '16 / 7' }}>
           <GameArt id="lab" />
         </div>
-        <div className="section__head">
+        <div>
           <h2 id="rec-lab" className="section__title">
             {lab.name}: caza de orbes
           </h2>
-          <span className="muted">Tu mejor: {best}</span>
+          <p className="muted" style={{ marginTop: 4 }}>
+            {best > 0 ? `Tu mejor marca: ${best} puntos` : 'Todavía no jugaste una ronda con tiempo.'}
+          </p>
         </div>
         {error && <p className="empty">No se pudieron cargar los récords. Revisá la conexión y volvé a entrar.</p>}
         {!error && list === null && <p className="muted">Cargando…</p>}

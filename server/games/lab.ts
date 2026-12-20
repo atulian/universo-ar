@@ -9,6 +9,7 @@ import {
   COUNTDOWN_MS,
   LAB_OBJECTS,
   ORB_HIT_RADIUS,
+  ORB_RADIUS,
   SHOT_COOLDOWN_MS,
   SHOT_RANGE,
   rayCylinder,
@@ -323,23 +324,30 @@ class LabGame implements ServerGame {
     const [hx, hz] = this.bounds()
     const gold = this.ctx.random() < 0.16
     const margin = 0.06
+    const orbitR = gold ? 0.05 + this.ctx.random() * 0.05 : 0
+    const y = 0.05 + this.ctx.random() * 0.12
     let cx = 0
     let cz = 0
-    // Busca un lugar libre lejos de otros orbes.
-    for (let tries = 0; tries < 12; tries++) {
-      cx = (this.ctx.random() * 2 - 1) * (hx - margin)
-      cz = (this.ctx.random() * 2 - 1) * (hz - margin)
-      if (this.orbs.every((o) => Math.hypot(o.cx - cx, o.cz - cz) > 0.09)) break
+    let found = false
+    // Busca un lugar libre: lejos de otros orbes y sin cruzar ningún objeto (un orbe
+    // dentro de un objeto sería imposible de acertar: el rayo choca antes con el objeto).
+    for (let tries = 0; tries < 40 && !found; tries++) {
+      cx = (this.ctx.random() * 2 - 1) * (hx - margin - orbitR)
+      cz = (this.ctx.random() * 2 - 1) * (hz - margin - orbitR)
+      found =
+        this.orbs.every((o) => Math.hypot(o.cx - cx, o.cz - cz) > 0.09 + o.orbitR + orbitR) &&
+        this.objs.every((o) => y > o.def.height + ORB_RADIUS * 1.5 || Math.abs(Math.hypot(o.x - cx, o.z - cz) - orbitR) > o.def.radius + ORB_RADIUS * 1.5)
     }
+    if (!found) return // mesa llena: se reintenta en el próximo tick
     const orb: Orb = {
       id: this.nextOrb++,
       gold,
       cx,
       cz,
-      y: 0.05 + this.ctx.random() * 0.12,
+      y,
       born: now,
       life: ORB_LIFE_MIN + this.ctx.random() * (ORB_LIFE_MAX - ORB_LIFE_MIN),
-      orbitR: gold ? 0.05 + this.ctx.random() * 0.05 : 0,
+      orbitR,
       orbitW: gold ? (this.ctx.random() < 0.5 ? -1 : 1) * (1.6 + this.ctx.random()) : 0,
       phase: this.ctx.random() * Math.PI * 2,
     }
