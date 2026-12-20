@@ -928,7 +928,7 @@ input[type='range'] {
 .ticket {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
   padding: 20px 20px 22px;
@@ -953,15 +953,15 @@ input[type='range'] {
 .ticket__code {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: clamp(2.6rem, 13vw, 3.4rem);
-  letter-spacing: 0.08em;
+  font-size: clamp(2.2rem, 10.5vw, 3.4rem);
+  letter-spacing: 0.06em;
   line-height: 1;
   margin: 6px 0 10px;
 }
 
 .ticket__qr {
-  width: 128px;
-  height: 128px;
+  width: clamp(108px, 30vw, 128px);
+  height: clamp(108px, 30vw, 128px);
   padding: 8px;
   border-radius: var(--r-s);
   background: #fff;

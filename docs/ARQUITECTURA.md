@@ -35,15 +35,16 @@ ubicaría el mundo en un lugar distinto de la mesa.
 **Una hoja impresa con marcadores (tablero de 6 AprilTag) es el origen del mundo.**
 
 1. Cada teléfono abre su cámara con `getUserMedia` (funciona en Safari iOS y Chrome Android).
-2. Un Web Worker detecta los marcadores en cada cuadro (`js-aruco2`, diccionario AprilTag 25h9)
-   y afina las esquinas con precisión subpíxel (ajuste de rectas sobre los bordes).
+2. Un Web Worker detecta los marcadores en cada cuadro (una copia de `js-aruco2` adaptada a
+   módulos ES, en `client/ar/vendor/`, diccionario AprilTag 25h9) y afina las esquinas con
+   precisión subpíxel (ajuste de rectas sobre los bordes).
 3. Con las esquinas de **todos** los marcadores visibles se calcula una homografía del tablero
    (DLT normalizada). Si un marcador queda tapado, los otros alcanzan.
 4. **Autocalibración de la cámara:** la distancia focal de cada teléfono se estima sola a partir
    de las homografías (restricciones de ortogonalidad de la rotación). No hace falta saber el
    modelo de teléfono.
 5. Se obtiene la pose de la cámara respecto de la hoja y se refina minimizando el error de
-   reproyección (Gauss-Newton). Luego se suaviza con un filtro One Euro (quita el temblor sin
+   reproyección (Levenberg-Marquardt con jacobiano analítico). Luego se suaviza con un filtro One Euro (quita el temblor sin
    agregar retraso cuando el teléfono se mueve rápido).
 6. Todo el contenido 3D vive en coordenadas de la hoja. **Como todos los teléfonos ven la misma
    hoja, todos ubican el mundo en el mismo lugar físico.**
@@ -65,8 +66,9 @@ sin tocar los juegos.
 
 - No hay seguimiento espacial automático entre teléfonos sin la hoja. La hoja es obligatoria.
 - No detecta superficies sin marcador. "Detectar superficie" significa: con la hoja a la vista
-  y el acelerómetro, el sistema distingue mesa, pared o techo por el ángulo respecto de la
-  gravedad.
+  y el sensor de orientación del teléfono, el sistema sugiere mesa, pared o techo por el ángulo
+  de la hoja respecto de la gravedad. Sin sensor (o sin permiso en iPhone) sugiere mesa y el
+  anfitrión elige.
 - Las imágenes de la cámara **nunca salen del teléfono**. Solo viajan poses y posiciones.
 
 ---
@@ -80,7 +82,7 @@ sin tocar los juegos.
 │  Estado global (store)  ◄──── NetClient (WebSocket, reconexión,      │
 │        │                       sincronía de reloj, ping)             │
 │        ▼                                                             │
-│  ARView ─► ARSession ─► CameraSource (getUserMedia)                  │
+│  GameScreen ─► ARSession ─► CameraSource (getUserMedia)              │
 │              │          MarkerTracker ─► Worker (detección)          │
 │              │            pose · focal · filtro · giroscopio         │
 │              ▼                                                       │
@@ -113,10 +115,13 @@ universo-ar/
 │   ├── games.ts       Catálogo de juegos (metadatos, modos, límites, superficies)
 │   ├── characters.ts  Personajes y avatares
 │   ├── board.ts       Definición del tablero de marcadores (posiciones en metros)
+│   ├── boardSvg.ts    Dibujo de la hoja imprimible (SVG y PDF salen de acá)
 │   ├── area.ts        Transformaciones hoja ⇄ área de juego
+│   ├── lab.ts         Objetos, orbes y colisiones del Laboratorio (cliente y servidor)
 │   └── validate.ts    Saneamiento de datos de entrada
 ├── server/
-│   ├── index.ts       HTTP + archivos estáticos + WebSocket
+│   ├── app.ts         HTTP + archivos estáticos + WebSocket + API de récords
+│   ├── index.ts       Arranque (puerto, carpeta de la web, archivo de récords)
 │   ├── Session.ts     Una conexión: identidad, límites, despacho de mensajes
 │   ├── RoomManager.ts Códigos de sala, alta y baja
 │   ├── Room.ts        Fases, anfitrión, listos, reconexión, calibración, bucle de juego
@@ -124,16 +129,18 @@ universo-ar/
 │   ├── records.ts     Récords por juego y modo
 │   └── games/         Un módulo de simulación por juego (interfaz ServerGame)
 ├── client/
+│   ├── app/           Arranque, navegación, ARSession (une cámara, seguimiento, motor y red)
 │   ├── net/           NetClient: conexión, reintentos, reloj del servidor
 │   ├── state/         Store global, perfil y ajustes persistentes
 │   ├── ar/            Cámara, worker de detección, pose, focal, filtros, giroscopio,
-│   │                  calibración de superficie
+│   │                  guías de calibración
 │   ├── engine/        Render, perfiles gráficos, entorno, partículas, audio, háptica,
 │   │                  carga de modelos, animación
 │   ├── games/         Un módulo cliente por juego (interfaz ClientGame) + registro
-│   └── ui/            Pantallas y componentes
-├── scripts/           Generador del marcador (PDF/SVG), video sintético de prueba
-└── tests/             Unitarias (pose, focal, salas) y E2E con cámara simulada
+│   ├── screens/       Pantallas: inicio, sala, unirse, partida, perfil, récords, ajustes
+│   └── ui/            Componentes: íconos, logo, emblemas, QR, escena de portada
+├── scripts/           Generador de la hoja (PDF/SVG) y render sintético para pruebas
+└── tests/             Unitarias (pose, focal, salas, simulación) y E2E con cámara simulada
 ```
 
 ### Cómo se agrega un juego nuevo
@@ -141,7 +148,7 @@ universo-ar/
 1. Metadatos en `shared/games.ts` (nombre, jugadores mín./máx., superficies, modos).
 2. Simulación en `server/games/<juego>.ts` implementando `ServerGame`.
 3. Escena e interfaz en `client/games/<juego>/` implementando `ClientGame`.
-4. Registrar ambos en `server/games/index.ts` y `client/games/registry.ts`.
+4. Registrar ambos en `server/games/index.ts` y `client/games/index.ts`.
 
 Salas, QR, reconexión, calibración, motor AR, render, FX, audio y récords se reutilizan sin cambios.
 
@@ -182,12 +189,17 @@ Sistemas de coordenadas:
 
 Flujo del anfitrión:
 
-1. Elegir superficie o "Detectar" (gravedad del teléfono + normal de la hoja).
-2. Apuntar a la hoja hasta que se vea el contorno verde.
-3. Tocar las 4 esquinas del área (rayo desde la cámara al plano de la hoja) o usar el tamaño
-   sugerido.
-4. Ajustar tamaño, rotación y posición con controles y gestos sobre la cuadrícula.
-5. Confirmar: la calibración va al servidor, que la valida y la reparte a todos.
+1. *Preparar la mesa* desde la sala: todos pasan a la pantalla de calibración.
+2. Apuntar a la hoja. La primera vez que la ve, el sistema sugiere la superficie (por el
+   sensor de orientación) y gira el área para que quede de frente al anfitrión, en múltiplos
+   de 90° respecto de la hoja. Mientras tanto se dibujan sobre la hoja el contorno de cada
+   cuadrado reconocido y una flecha hacia el borde superior.
+3. Ajustar con controles: superficie, tamaño (0,4× a 2,2× del sugerido), giro y *Girar 90°*.
+   O *Marcar esquinas*: tocar 4 puntos de la superficie (rayo desde la cámara al plano de la
+   hoja) y el sistema ajusta el rectángulo más cercano.
+4. La cuadrícula del área (5 cm), su borde y una flecha de frente se ven en vivo.
+5. *Compartir esta área*: la calibración va al servidor, que la valida y la reparte a todos,
+   junto con el ancho real impreso de la hoja.
 
 Los demás teléfonos solo tienen que ver la hoja. Cada jugador reporta si está alineado y la
 sala lo muestra. Se puede recalibrar en cualquier momento.
@@ -203,7 +215,11 @@ sala lo muestra. Se puede recalibrar en cualquier momento.
 - **Sombras sobre la superficie real:** un plano invisible que solo recibe sombras, para que los
   objetos virtuales proyecten sombra sobre la mesa física.
 - **Brillo sin posprocesado:** halos aditivos sobre objetos emisivos (funciona sobre el lienzo
-  transparente y es barato en móviles).
+  transparente y es barato en móviles). La mezcla aditiva no toca el canal alfa del lienzo,
+  para no «lavar» la imagen de la cámara.
+- **Líneas gruesas:** las guías y bordes se dibujan como tiras de triángulos de ancho real
+  (milímetros), con un trazo oscuro debajo. Las líneas de 1 px de WebGL eran invisibles sobre
+  papel blanco.
 - **Partículas** por instancias con piscinas reutilizables: chispas, humo, anillos de onda,
   estelas, rayos.
 - **Animación:** modelos glTF con `AnimationMixer` y transiciones suaves entre clips.
@@ -231,7 +247,7 @@ La jugabilidad (detección, red, entrada) nunca se recorta para sostener efectos
 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
-| 1 | Plataforma, salas, QR, motor AR compartido, calibración, demo "Laboratorio AR" | **En construcción** (ver `PRUEBAS-FASE1.md`) |
+| 1 | Plataforma, salas, QR, motor AR compartido, calibración, demo "Laboratorio AR" | **Construida y probada en simulación.** Falta la prueba con teléfonos físicos (`PRUEBAS-FASE1.md`) |
 | 2 | Zombie Table Defense | Bloqueada hasta validar la Fase 1 en teléfonos físicos |
 | 3 | Wall Climbers | Bloqueada hasta tener Zombie Table Defense estable |
 
@@ -251,6 +267,7 @@ La demo de la Fase 1 ("Laboratorio AR") incluye:
 ## 8. Despliegue
 
 - Producción: un servicio Node (Docker o nativo) en Render, Fly.io o Railway. Todos dan HTTPS.
+  `Dockerfile` y `render.yaml` incluidos; pasos en el README.
 - Desarrollo en red local: Vite con certificado autofirmado (`npm run dev:https`) para que los
   teléfonos puedan usar la cámara.
 - Persistencia de récords: archivo JSON en disco. En hosts con disco efímero se pierde al
@@ -268,3 +285,45 @@ La demo de la Fase 1 ("Laboratorio AR") incluye:
 | iPhone con cámara que cambia de lente de cerca | La focal se reestima de forma continua |
 | Calentamiento y batería | Detección limitada a 30 Hz, pausa en segundo plano, perfiles |
 | Retraso entre video y modelo (≈1 cuadro) | Filtro One Euro, detección en worker |
+| Pruebas solo en simulación | Protocolo de prueba física en `PRUEBAS-FASE1.md` antes de la Fase 2 |
+
+---
+
+## 10. Verificación
+
+### Qué se probó y cómo
+
+| Nivel | Herramienta | Qué cubre |
+| --- | --- | --- |
+| Unitarias | Vitest (`npm test`), 24 pruebas | Pose con ruido subpíxel, focal en vistas inclinadas, detección sobre imágenes sintéticas (incluso con marcadores tapados), dos cámaras que ubican el mismo punto físico en el mismo lugar, ajuste de 4 esquinas, transformaciones hoja ⇄ área, filtro One Euro, salas (unirse, permisos, reconexión, período de gracia, anfitrión que se va, 10 jugadores, mensajes malformados), partida completa en el servidor, colisiones de disparos y aparición de orbes |
+| Extremo a extremo | Playwright + Chromium (`npm run test:e2e`) | Dos navegadores con cámara falsa que muestra la hoja renderizada desde dos puntos de vista conocidos. Recorren crear sala, unirse por el enlace del QR, cambiar personaje, calibrar, listos, empezar, mover, disparar y marcar |
+| Visual | Capturas de cada pantalla revisadas a mano | Portada, sala, unirse, calibración, partida, resultados, perfil, récords, ajustes, hoja |
+
+### Resultados de la prueba extremo a extremo (última corrida)
+
+| Comprobación | Resultado |
+| --- | --- |
+| Lente medida sola, teléfono vertical (cuadro de 540×720) | 1,007 (valor real 1,007) |
+| Lente medida sola, teléfono horizontal (cuadro de 1280×720) | 0,860 (valor real 0,866) |
+| Mismo estado en los dos teléfonos | 0,0 mm de diferencia |
+| Objetos sobre el punto físico correcto | Error máximo 0,1 px en las dos pantallas (390×844 y 844×390) |
+| Mover la caja en un teléfono | El otro la ve en (0,140; 0,120) m; destino (0,140; 0,120) |
+| Fantasma del teléfono del compañero | 0,0 cm de error respecto de la posición real |
+| Disparo y señal | Llegan al otro teléfono con su impacto |
+
+Una ronda de *Caza de orbes* jugada por un bot que toca el centro de los orbes visibles dio
+34 % de aciertos antes de corregir la aparición de orbes dentro de objetos, y 100 % en tres
+rondas después de la corrección.
+
+### Hallazgos
+
+- **El navegador puede entregar un cuadro recortado.** Chromium, con una cámara de 540×960 y un
+  pedido de 1280×720, entrega 540×720: recorta en vez de escalar. La focal se estima siempre
+  respecto del cuadro que realmente llega, por eso el resultado fue correcto. En teléfonos
+  reales puede pasar algo parecido (el campo visual del video no es el del sensor). Hay que
+  confirmarlo en la prueba física mirando el «campo visual» del diagnóstico.
+- **Lo que la simulación no cubre:** lentes reales con distorsión, enfoque automático, desenfoque
+  por movimiento, reflejos, luz variable, el giroscopio (los navegadores sin pantalla no lo
+  tienen), el permiso de movimiento de iPhone, Safari, temperatura y batería. Los números de
+  arriba son una cota optimista: la imagen sintética es ideal.
+

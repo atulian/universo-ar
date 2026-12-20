@@ -1,0 +1,19 @@
+# Blueprint de Render. Render lo lee solo desde la raíz de un repositorio: sirve tal cual si
+# universo-ar/ pasa a tener su propio repositorio. Mientras viva dentro de otro repo, crear el
+# servicio a mano con "Root Directory: universo-ar" (ver README, sección Publicar).
+services:
+  - type: web
+    name: universo-ar
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      # Firma los tokens de reconexión. Fijo entre reinicios para no cortar a los jugadores.
+      - key: UAR_SECRET
+        generateValue: true
+    # Los récords se guardan en /data/records.json. Sin disco persistente se pierden al
+    # reiniciar el servicio (los discos de Render requieren un plan pago):
+    # disk:
+    #   name: datos
+    #   mountPath: /data
+    #   sizeGB: 1
