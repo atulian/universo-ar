@@ -4,7 +4,7 @@
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
 import { getCharacter } from '../../../shared/characters'
 import type { RoomState } from '../../../shared/types'
-import { BUFF, WAVE_COUNT, WEAPONS, type WeaponId } from '../../../shared/zombies'
+import { BUFF, PERKS, PERK_INDEX, WAVE_COUNT, WEAPONS, type WeaponId } from '../../../shared/zombies'
 import type { ClientGame } from '../types'
 import type { ZombieGame } from './ZombieGame'
 
@@ -95,6 +95,46 @@ export function ZombieHud({ game, room, playerId, phase }: Props): ReactElement 
             {Math.ceil(hud.next / 1000)}
           </div>
         )}
+        {hud.streak && (
+          <div key={`s${hud.streak.id}`} className={`zt-streak${hud.streak.n >= 5 ? ' is-huge' : ''}`} aria-live="polite">
+            {hud.streak.text}
+            <span>{hud.streak.n} seguidas</span>
+          </div>
+        )}
+        {hud.phase === 'break' && hud.cards.length > 0 && (
+          <div className="zt-cards" role="dialog" aria-label="Elegí una mejora">
+            <p className="zt-cards__title">
+              Elegí una mejora <span>{Math.ceil(hud.next / 1000)} s</span>
+            </p>
+            <div className="zt-cards__row">
+              {hud.cards.map((i, k) => {
+                const perk = PERKS[i]
+                if (!perk) return null
+                const lvl = hud.perks[i] ?? 0
+                return (
+                  <button
+                    key={perk.id}
+                    type="button"
+                    className={`zt-card${perk.team ? ' is-team' : ''}`}
+                    style={{ '--k': k } as CSSProperties}
+                    onClick={() => zg.chooseCard(i)}
+                  >
+                    <strong>{perk.name}</strong>
+                    <span>{perk.text}</span>
+                    {perk.max > 1 && perk.max < 9 && (
+                      <span className="zt-card__lvl" aria-label={`Nivel ${lvl + 1} de ${perk.max}`}>
+                        {Array.from({ length: perk.max }, (_, j) => (
+                          <i key={j} className={j <= lvl ? 'on' : ''} />
+                        ))}
+                      </span>
+                    )}
+                    {perk.team && <em>Para todo el equipo</em>}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         {hud.banner && (
           <div key={`b${hud.banner.id}`} className={`zt-banner zt-banner--${hud.banner.tone}`} style={{ '--ms': `${hud.banner.ms}ms` } as CSSProperties} role="status" aria-live="polite">
             <strong>{hud.banner.title}</strong>
@@ -109,7 +149,7 @@ export function ZombieHud({ game, room, playerId, phase }: Props): ReactElement 
   const ready = hud.sp >= 100
   return (
     <>
-      {hud.hint && (
+      {hud.hint && !(hud.phase === 'break' && hud.cards.length > 0) && (
         <p className="glass hint zt-hint" aria-live="polite">
           {hud.hint}
         </p>
@@ -136,7 +176,7 @@ export function ZombieHud({ game, room, playerId, phase }: Props): ReactElement 
                 <span className="zt-weapon__name">{w.name}</span>
                 {charges >= 0 && (
                   <span className="zt-pips" aria-label={`${charges} cargas`}>
-                    {Array.from({ length: w.charges ?? 0 }, (_, k) => (
+                    {Array.from({ length: (w.charges ?? 0) + (hud.perks[PERK_INDEX.nade] ?? 0) }, (_, k) => (
                       <i key={k} className={k < charges ? 'on' : ''} />
                     ))}
                   </span>

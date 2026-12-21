@@ -1,27 +1,28 @@
-// Multitud de zombies: un rig procedural por zombie dibujado con mallas instanciadas
-// (pocas llamadas de dibujo aunque haya cien zombies). Cada tipo tiene proporciones, colores y
-// forma de moverse propias; las animaciones se mezclan con suavidad entre estados.
+// Multitud de zombies: el modelo animado de Quaternius (CC0) con su animación horneada en una
+// textura (engine/vat.ts). Cada tipo tiene su ropa, piel, ojos que brillan y proporciones; la GPU
+// dibuja todos los zombies de un tipo en una sola llamada, cada uno en su cuadro de animación,
+// con mezcla suave al cambiar de clip. Las muertes son físicas: caen hacia atrás por el impacto
+// o salen despedidos por las explosiones.
 
 import {
-  BoxGeometry,
-  BufferGeometry,
+  BufferAttribute,
   Color,
-  ConeGeometry,
   DynamicDrawUsage,
   Euler,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   Quaternion,
-  SphereGeometry,
   Vector3,
-  type Material,
+  type BufferGeometry,
+  type MeshDepthMaterial,
 } from 'three'
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { ZA, ZDEFS, ZF, Z_TYPES, type ZType } from '../../../shared/zombies'
+import { loadGLTF } from '../../engine/assets'
+import { bakeVat, vatDepthMaterial, vatMaterial, type VatClip, type VatData } from '../../engine/vat'
 
 export interface ZState {
   id: number
@@ -44,11 +45,15 @@ export interface ZView {
   hp: number
   flags: number
   anim: number
-  /** Ciclo de caminata (rad). */
-  phase: number
-  /** Pesos de mezcla de cada pose. */
-  w: Record<Pose, number>
+  /** Clip actual y anterior (para la mezcla), con su tiempo en cuadros. */
+  clip: string
+  time: number
+  prevClip: string
+  prevTime: number
+  blend: number
   speed: number
+  lastX: number
+  lastZ: number
   flash: number
   bornAt: number
   /** Muerte: segundos desde que murió (−1 = vivo). */
@@ -60,201 +65,210 @@ export interface ZView {
   seed: number
   frozenShown: number
   burnShown: number
-  knock: number
+  /** Retroceso visual por impacto (m) y su dirección. */
+  push: number
+  pushX: number
+  pushZ: number
+  /** Muerte: dirección de caída y vuelo por explosión. */
+  fallYaw: number
+  fling: boolean
+  vx: number
+  vy: number
+  vz: number
+  py: number
+  spinX: number
+  spinZ: number
+  rx: number
+  rz: number
   lastHp: number
 }
 
-type Pose = 'walk' | 'run' | 'attack' | 'idle' | 'roar' | 'slam' | 'stun'
-const POSES: Pose[] = ['walk', 'run', 'attack', 'idle', 'roar', 'slam', 'stun']
-
 interface Look {
-  skin: Color[]
-  shirt: Color[]
-  pants: Color[]
-  eyes: Color
-  /** Ancho de torso, grosor de brazos y piernas, inclinación, altura de cadera. */
-  wide: number
-  limb: number
-  lean: number
-  hip: number
-  head: number
+  skin: string
+  shirt: string
+  pants: string
+  shoes: string
+  eyes: string
+  /** Proporciones (ancho, alto, fondo) sobre la altura del tipo. */
+  prop: [number, number, number]
+  /** Partes que brillan además de los ojos: piel o ropa, en qué proporción y de qué color. */
+  glow?: { on: 'skin' | 'shirt'; amount: number; color: string }
+  /** Manchas de sangre en la ropa. */
+  blood: number
 }
 
-const C = (h: string) => new Color(h)
 const LOOK: Record<ZType, Look> = {
-  walker: {
-    skin: [C('#7f9a6a'), C('#8aa27a'), C('#6f8a62'), C('#9aa585')],
-    shirt: [C('#5a6b7d'), C('#7d5a4a'), C('#8c8f63'), C('#4f4f5a'), C('#a07a5a'), C('#6d4f6d')],
-    pants: [C('#2f3442'), C('#3f3a33'), C('#44503e')],
-    eyes: C('#e9ff7a'),
-    wide: 1,
-    limb: 1,
-    lean: 0.12,
-    hip: 0.45,
-    head: 1,
-  },
-  runner: {
-    skin: [C('#a3a98a'), C('#8e9a78')],
-    shirt: [C('#a83232'), C('#c2582b'), C('#7a2b49')],
-    pants: [C('#22252e'), C('#353a44')],
-    eyes: C('#ff4b3a'),
-    wide: 0.82,
-    limb: 0.85,
-    lean: 0.38,
-    hip: 0.47,
-    head: 0.95,
-  },
-  brute: {
-    skin: [C('#5f7356'), C('#566b4f')],
-    shirt: [C('#3c3d3f'), C('#4a3b2e')],
-    pants: [C('#232323'), C('#2e2a26')],
-    eyes: C('#ffa53a'),
-    wide: 1.55,
-    limb: 1.6,
-    lean: 0.2,
-    hip: 0.42,
-    head: 0.95,
-  },
-  bloater: {
-    skin: [C('#8fae5c'), C('#9cb862')],
-    shirt: [C('#6f7a4a'), C('#837a52')],
-    pants: [C('#3e3a2c')],
-    eyes: C('#b6ff3b'),
-    wide: 1.35,
-    limb: 1.15,
-    lean: -0.05,
-    hip: 0.4,
-    head: 0.9,
-  },
-  mutant: {
-    skin: [C('#7d5aa0'), C('#8a5fa8')],
-    shirt: [C('#4b2d63'), C('#3a2650')],
-    pants: [C('#211a2b')],
-    eyes: C('#ff4bf0'),
-    wide: 1.15,
-    limb: 1.2,
-    lean: 0.25,
-    hip: 0.46,
-    head: 1.05,
-  },
-  larva: {
-    skin: [C('#a6d16a'), C('#8fbd57')],
-    shirt: [C('#86b34f')],
-    pants: [C('#6f9a3f')],
-    eyes: C('#ff3b6b'),
-    wide: 1,
-    limb: 0,
-    lean: 0,
-    hip: 0.0,
-    head: 1.3,
-  },
-  boss: {
-    skin: [C('#5a4a3d')],
-    shirt: [C('#3a2a22')],
-    pants: [C('#1f1814')],
-    eyes: C('#ff2a1a'),
-    wide: 1.7,
-    limb: 1.75,
-    lean: 0.18,
-    hip: 0.4,
-    head: 0.85,
-  },
+  walker: { skin: '#93a77c', shirt: '#4d6280', pants: '#3b3f4b', shoes: '#2a2420', eyes: '#ffe46b', prop: [1, 1, 1], blood: 0.16 },
+  runner: { skin: '#c2c2a6', shirt: '#b8392a', pants: '#2a3142', shoes: '#e8e4dc', eyes: '#ff4a2a', prop: [0.92, 1, 0.92], blood: 0.12 },
+  brute: { skin: '#62804c', shirt: '#d9731c', pants: '#3e3a33', shoes: '#2b2622', eyes: '#ffa02a', prop: [1.32, 1, 1.28], blood: 0.1 },
+  bloater: { skin: '#a9c45a', shirt: '#d9d2b8', pants: '#4b4a3a', shoes: '#2b2622', eyes: '#b6ff4a', prop: [1.5, 0.94, 1.5], glow: { on: 'shirt', amount: 0.28, color: '#8aff3a' }, blood: 0.05 },
+  mutant: { skin: '#8d6aae', shirt: '#3b2a4c', pants: '#2b2239', shoes: '#1d1826', eyes: '#ff5af0', prop: [1.06, 1.04, 1.06], glow: { on: 'skin', amount: 0.22, color: '#d65aff' }, blood: 0.08 },
+  larva: { skin: '#c9737e', shirt: '#7c3b4c', pants: '#5c2b3b', shoes: '#3a1f28', eyes: '#ff3a3a', prop: [1, 1, 1], blood: 0.2 },
+  boss: { skin: '#7c3a2a', shirt: '#2b2420', pants: '#201b18', shoes: '#151210', eyes: '#ffd23a', prop: [1.24, 1, 1.2], glow: { on: 'skin', amount: 0.16, color: '#ff6a1a' }, blood: 0.18 },
 }
 
-/** Geometría con el pivote arriba (para brazos y piernas que giran desde el hombro o la cadera). */
-function hanging(w: number, h: number, d: number): BufferGeometry {
-  const g = new BoxGeometry(w, h, d)
-  g.translate(0, -h / 2, 0)
-  return g
-}
+/** Tamaño en que se dibuja la cría (gatea: con la altura de un zombie de pie quedaría enorme). */
+const LARVA_STAND = 0.05
 
-function standing(geo: BufferGeometry, h: number): BufferGeometry {
-  geo.translate(0, h / 2, 0)
-  return geo
-}
+/** Cuántos zombies de cada tipo puede haber a la vez en pantalla. */
+const CAP: Record<ZType, number> = { walker: 140, runner: 90, brute: 30, bloater: 30, mutant: 30, larva: 90, boss: 4 }
 
-interface Part {
-  mesh: InstancedMesh
-  perZombie: number
-}
+/** Avance del clip en alturas por segundo a velocidad 1 (para que los pies no patinen). */
+const STRIDE: Record<string, number> = { Walk: 0.36, Run: 1.5, Crawl: 0.5 }
 
-const MAX = 220
+const FPS = 15
+const TAU = Math.PI * 2
 const tmpM = new Matrix4()
-const tmpM2 = new Matrix4()
-const root = new Matrix4()
-const torsoM = new Matrix4()
-const headM = new Matrix4()
 const q = new Quaternion()
 const e = new Euler()
 const v = new Vector3()
 const s = new Vector3()
-const ZERO = new Matrix4().makeScale(0, 0, 0)
+const col = new Color()
 const WHITE = new Color('#ffffff')
-const ICE = new Color('#a8ecff')
-const FIRE = new Color('#ff7a2a')
-const tmpC = new Color()
 
-function local(px: number, py: number, pz: number, rx: number, ry: number, rz: number, sx = 1, sy = 1, sz = 1): Matrix4 {
-  e.set(rx, ry, rz, 'YXZ')
-  q.setFromEuler(e)
-  return tmpM.compose(v.set(px, py, pz), q, s.set(sx, sy, sz))
+function hash(i: number, k: number): number {
+  let h = (i * 374761393 + k * 668265263) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+type Part = 'skin' | 'shirt' | 'pants' | 'shoes' | 'eyes'
+function partOf(bone: string): Part {
+  if (/Head|Neck|Hand|ForeArm/.test(bone)) return 'skin'
+  if (/Foot|Toe/.test(bone)) return 'shoes'
+  if (/Hips|UpLeg|^(Left|Right)Leg$/.test(bone)) return 'pants'
+  return 'shirt'
+}
+
+/** Dos ojos (pequeñas pirámides) adelante de la cabeza, en el espacio normalizado. */
+function eyeTris(): number[] {
+  const out: number[] = []
+  for (const sx of [-1, 1]) {
+    const cx = sx * 0.032
+    const cy = 0.035
+    const cz = 0.075
+    const r = 0.016
+    const p = [
+      [cx - r, cy, cz],
+      [cx + r, cy, cz],
+      [cx, cy + r * 0.9, cz],
+      [cx, cy - r * 0.5, cz],
+      [cx, cy + r * 0.2, cz + r * 0.8],
+    ]
+    const tri = (a: number, b: number, c: number) => out.push(...p[a], ...p[b], ...p[c])
+    tri(0, 4, 2)
+    tri(2, 4, 1)
+    tri(1, 4, 3)
+    tri(3, 4, 0)
+  }
+  return out
+}
+
+/** Ángulo equivalente en (−π, π]. */
+function wrapAngle(a: number): number {
+  return a - TAU * Math.round(a / TAU)
+}
+
+interface TypeMesh {
+  mesh: InstancedMesh
+  clipA: InstancedBufferAttribute
+  clipB: InstancedBufferAttribute
+  zfx: InstancedBufferAttribute
+  n: number
 }
 
 export class Crowd {
   readonly root = new Group()
   readonly views = new Map<number, ZView>()
-  private parts: Record<string, Part> = {}
-  private mats: Material[] = []
+  private vat: VatData | null = null
+  private meshes = new Map<ZType, TypeMesh>()
+  private mats: MeshStandardMaterial[] = []
+  private depth: MeshDepthMaterial | null = null
   private geos: BufferGeometry[] = []
+  private disposed = false
+  /** Se resuelve cuando el modelo está listo (false si falló). */
+  readonly ready: Promise<boolean>
 
   constructor() {
     this.root.name = 'crowd'
-    const skinMat = new MeshStandardMaterial({ roughness: 0.85, metalness: 0 })
-    const clothMat = new MeshStandardMaterial({ roughness: 0.95, metalness: 0 })
-    const eyeMat = new MeshBasicMaterial({ toneMapped: false })
-    const bellyMat = new MeshStandardMaterial({ roughness: 0.4, emissive: new Color('#3a6a10'), emissiveIntensity: 0.9 })
-    const hornMat = new MeshStandardMaterial({ roughness: 0.5, metalness: 0.2, emissive: new Color('#4a0d05'), emissiveIntensity: 0.6 })
-    this.mats.push(skinMat, clothMat, eyeMat, bellyMat, hornMat)
+    this.ready = this.load().then(
+      () => true,
+      (err) => {
+        console.warn('[zombies] no se pudo preparar el modelo', err)
+        return false
+      },
+    )
+  }
 
-    const torso = standing(new RoundedBoxGeometry(0.3, 0.36, 0.18, 2, 0.04), 0.36)
-    const head = standing(new RoundedBoxGeometry(0.2, 0.21, 0.2, 2, 0.05), 0.21)
-    const leg = hanging(0.11, 0.45, 0.12)
-    const arm = hanging(0.085, 0.4, 0.085)
-    const eyes = mergeGeometries([new BoxGeometry(0.045, 0.03, 0.02).translate(-0.05, 0.12, 0.101), new BoxGeometry(0.045, 0.03, 0.02).translate(0.05, 0.12, 0.101)])!
-    const belly = new SphereGeometry(0.2, 14, 10).scale(1, 0.9, 1).translate(0, 0.14, 0.07)
-    const pads = mergeGeometries([new RoundedBoxGeometry(0.14, 0.08, 0.16, 1, 0.03).translate(-0.19, 0.35, 0), new RoundedBoxGeometry(0.14, 0.08, 0.16, 1, 0.03).translate(0.19, 0.35, 0)])!
-    const spikes = mergeGeometries(
-      [0, 1, 2, 3].map((k) => new ConeGeometry(0.035, 0.12, 6).rotateX(-0.9).translate((k % 2 ? 0.07 : -0.07), 0.12 + Math.floor(k / 2) * 0.13, -0.1)),
-    )!
-    const horns = mergeGeometries([
-      new ConeGeometry(0.04, 0.16, 7).rotateZ(0.6).translate(-0.12, 0.24, 0),
-      new ConeGeometry(0.04, 0.16, 7).rotateZ(-0.6).translate(0.12, 0.24, 0),
-    ])!
-    const mouth = new BoxGeometry(0.11, 0.03, 0.02).translate(0, 0.055, 0.101)
-    this.geos.push(torso, head, leg, arm, eyes, belly, pads, spikes, horns, mouth)
-
-    const mk = (name: string, geo: BufferGeometry, mat: Material, perZombie: number, cap = MAX, shadow = true) => {
-      const mesh = new InstancedMesh(geo, mat, cap * perZombie)
+  private async load(): Promise<void> {
+    const gltf = await loadGLTF('models/zombie.glb')
+    const scene = cloneSkinned(gltf.scene)
+    const vat = await bakeVat(scene, gltf.animations, FPS, [{ bone: 'Head', tris: eyeTris() }])
+    if (this.disposed) {
+      vat.texture.dispose()
+      vat.geometry.dispose()
+      return
+    }
+    this.vat = vat
+    this.depth = vatDepthMaterial(vat.texture)
+    const parts: Part[] = Array.from(vat.bone, (b, i) => (i >= vat.extraFrom ? 'eyes' : partOf(vat.boneNames[b] ?? '')))
+    for (const type of Z_TYPES) {
+      const look = LOOK[type]
+      const geo = vat.geometry.clone()
+      const V = parts.length
+      const colors = new Float32Array(V * 3)
+      const glow = new Float32Array(V)
+      const base: Record<Part, Color> = {
+        skin: new Color(look.skin),
+        shirt: new Color(look.shirt),
+        pants: new Color(look.pants),
+        shoes: new Color(look.shoes),
+        eyes: new Color(look.eyes),
+      }
+      const blood = new Color('#5a0d08')
+      const glowC = look.glow ? new Color(look.glow.color) : null
+      for (let i = 0; i < V; i++) {
+        const p = parts[i]
+        col.copy(base[p])
+        if (p === 'eyes') glow[i] = 1
+        else {
+          // Variación por vértice (suciedad) y manchas de sangre en la ropa.
+          col.multiplyScalar(0.86 + hash(i, 1) * 0.26)
+          if ((p === 'shirt' || p === 'pants') && hash(i, 2) < look.blood) col.lerp(blood, 0.75)
+          if (glowC && look.glow!.on === p && hash(i, 3) < look.glow!.amount) {
+            col.copy(glowC)
+            glow[i] = 0.55
+          }
+        }
+        colors.set([col.r, col.g, col.b], i * 3)
+      }
+      geo.setAttribute('color', new BufferAttribute(colors, 3))
+      geo.setAttribute('glow', new BufferAttribute(glow, 1))
+      const cap = CAP[type]
+      const clipA = new InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(DynamicDrawUsage)
+      const clipB = new InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(DynamicDrawUsage)
+      const zfx = new InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(DynamicDrawUsage)
+      geo.setAttribute('clipA', clipA)
+      geo.setAttribute('clipB', clipB)
+      geo.setAttribute('zfx', zfx)
+      const mat = vatMaterial(
+        new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: type === 'bloater' ? 0.45 : 0.82, metalness: 0 }),
+        vat.texture,
+      )
+      const mesh = new InstancedMesh(geo, mat, cap)
       mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-      mesh.castShadow = shadow
+      mesh.setColorAt(0, WHITE)
+      mesh.castShadow = true
       mesh.receiveShadow = false
+      mesh.customDepthMaterial = this.depth
       mesh.frustumCulled = false
       mesh.count = 0
-      // Fuerza la creación del color por instancia.
-      mesh.setColorAt(0, WHITE)
-      this.parts[name] = { mesh, perZombie }
+      mesh.name = `zombies-${type}`
       this.root.add(mesh)
+      this.meshes.set(type, { mesh, clipA, clipB, zfx, n: 0 })
+      this.mats.push(mat)
+      this.geos.push(geo)
     }
-    mk('torso', torso, clothMat, 1)
-    mk('head', head, skinMat, 1)
-    mk('leg', leg, clothMat, 2)
-    mk('arm', arm, skinMat, 2)
-    mk('eyes', eyes, eyeMat, 1, MAX, false)
-    mk('belly', belly, bellyMat, 1, 40)
-    mk('pads', pads, clothMat, 1, 40)
-    mk('spikes', spikes, hornMat, 1, 40)
-    mk('horns', horns, hornMat, 1, 4)
-    mk('mouth', mouth, eyeMat, 1, 4, false)
   }
 
   /** Actualiza el estado objetivo desde la instantánea interpolada. */
@@ -264,20 +278,38 @@ export class Crowd {
       seen.add(st.id)
       let zv = this.views.get(st.id)
       if (!zv) {
+        const seed = (st.id * 2654435761) >>> 0
         zv = {
           ...st,
-          phase: Math.random() * 6,
-          w: { walk: 1, run: 0, attack: 0, idle: 0, roar: 0, slam: 0, stun: 0 },
+          clip: '',
+          time: (seed % 1000) / 10,
+          prevClip: '',
+          prevTime: 0,
+          blend: 0,
           speed: 0,
+          lastX: st.x,
+          lastZ: st.z,
           flash: 0,
           bornAt: st.flags & ZF.spawned ? now : now - 10,
           dying: -1,
           sinking: -1,
           scale: 1,
-          seed: (st.id * 2654435761) >>> 0,
+          seed,
           frozenShown: 0,
           burnShown: 0,
-          knock: 0,
+          push: 0,
+          pushX: 0,
+          pushZ: 0,
+          fallYaw: 0,
+          fling: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          py: 0,
+          spinX: 0,
+          spinZ: 0,
+          rx: 0,
+          rz: 0,
           lastHp: st.hp,
         }
         this.views.set(st.id, zv)
@@ -298,191 +330,224 @@ export class Crowd {
     }
   }
 
-  kill(id: number, knockX = 0, knockZ = 0): ZView | undefined {
+  /** Impacto que no mata: destello y un empujón visual en la dirección del disparo. */
+  hit(id: number, dx: number, dz: number, force = 1): void {
+    const zv = this.views.get(id)
+    if (!zv || zv.dying >= 0) return
+    const l = Math.hypot(dx, dz) || 1
+    zv.flash = 1
+    zv.pushX = dx / l
+    zv.pushZ = dz / l
+    zv.push = Math.min(0.01, zv.push + 0.0035 * force * (zv.type === 'boss' || zv.type === 'brute' ? 0.4 : 1))
+  }
+
+  /**
+   * Muerte. (dx, dz): dirección del golpe (desde quien lo mató hacia el zombie).
+   * `blast` > 0: lo mató una explosión y sale despedido con esa fuerza.
+   */
+  kill(id: number, dx = 0, dz = 0, blast = 0): ZView | undefined {
     const zv = this.views.get(id)
     if (!zv || zv.dying >= 0) return zv
+    const l = Math.hypot(dx, dz)
+    const ux = l > 1e-6 ? dx / l : -Math.sin(zv.rot)
+    const uz = l > 1e-6 ? dz / l : -Math.cos(zv.rot)
     zv.dying = 0
-    zv.knock = Math.atan2(knockX, knockZ)
     zv.flash = 1
+    // Mira hacia el golpe y cae de espaldas, alejándose.
+    zv.fallYaw = Math.atan2(-ux, -uz)
+    zv.pushX = ux
+    zv.pushZ = uz
+    const big = zv.type === 'boss' || zv.type === 'brute'
+    if (blast > 0 && zv.type !== 'boss') {
+      const f = Math.min(1.6, blast) * (big ? 0.55 : 1)
+      zv.fling = true
+      zv.vx = ux * 0.3 * f
+      zv.vz = uz * 0.3 * f
+      zv.vy = (0.5 + hash(zv.id, 9) * 0.25) * f
+      zv.spinX = -(7 + hash(zv.id, 7) * 6) * f
+      zv.spinZ = (hash(zv.id, 8) - 0.5) * 10 * f
+    }
     return zv
   }
 
   update(dt: number, t: number): void {
-    const counts: Record<string, number> = {}
-    for (const k in this.parts) counts[k] = 0
-    const put = (name: string, m: Matrix4, color?: Color) => {
-      const p = this.parts[name]
-      const i = counts[name]
-      if (i >= p.mesh.instanceMatrix.count) return
-      p.mesh.setMatrixAt(i, m)
-      if (color) p.mesh.setColorAt(i, color)
-      counts[name] = i + 1
-    }
-
+    const vat = this.vat
+    for (const m of this.meshes.values()) m.n = 0
     for (const zv of [...this.views.values()]) {
       if (zv.dying >= 0) zv.dying += dt
       if (zv.sinking >= 0) zv.sinking += dt
-      if (zv.dying > 1.4 || zv.sinking > 0.6) {
+      if (zv.dying > 2.6 || zv.sinking > 0.7) {
         this.views.delete(zv.id)
         continue
       }
-      this.pose(zv, dt, t, put)
+      if (vat) this.pose(zv, vat, dt, t)
     }
-    for (const k in this.parts) {
-      const p = this.parts[k]
-      p.mesh.count = counts[k]
-      p.mesh.instanceMatrix.needsUpdate = true
-      if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true
+    for (const m of this.meshes.values()) {
+      m.mesh.count = m.n
+      m.mesh.instanceMatrix.needsUpdate = true
+      if (m.mesh.instanceColor) m.mesh.instanceColor.needsUpdate = true
+      m.clipA.needsUpdate = true
+      m.clipB.needsUpdate = true
+      m.zfx.needsUpdate = true
     }
   }
 
-  private pose(zv: ZView, dt: number, t: number, put: (name: string, m: Matrix4, c?: Color) => void): void {
-    const def = ZDEFS[zv.type]
+  private clipFor(zv: ZView): { name: string; rate: number } {
+    const stunned = (zv.flags & ZF.stunned) !== 0
+    const enraged = (zv.flags & ZF.enraged) !== 0
+    const H = this.heightOf(zv)
+    const moveRate = (name: string, min: number, max: number) => Math.min(max, Math.max(min, zv.speed / (H * (STRIDE[name] ?? 1))))
+    if (zv.type === 'larva') return { name: 'Crawl', rate: moveRate('Crawl', 0.6, 3) }
+    if (stunned) return { name: 'Idle', rate: 0.35 }
+    switch (zv.anim) {
+      case ZA.run:
+      case ZA.charge:
+        return { name: 'Run', rate: moveRate('Run', 0.7, 2.2) }
+      case ZA.attack:
+        return { name: zv.type === 'runner' ? 'Bite' : 'Attack', rate: 1.3 }
+      case ZA.roar:
+        return { name: 'Bite', rate: 0.8 }
+      case ZA.slam:
+        return { name: 'Attack', rate: 1.6 }
+      case ZA.idle:
+      case ZA.emerge:
+        return { name: 'Idle', rate: 1 }
+      default:
+        return { name: 'Walk', rate: moveRate('Walk', 0.5, 2.6) * (enraged ? 1.15 : 1) }
+    }
+  }
+
+  private heightOf(zv: ZView): number {
+    if (zv.type === 'larva') return LARVA_STAND * zv.scale
+    return ZDEFS[zv.type].height * zv.scale
+  }
+
+  private pose(zv: ZView, vat: VatData, dt: number, t: number): void {
+    const tm = this.meshes.get(zv.type)
+    if (!tm || tm.n >= CAP[zv.type]) return
+    const i = tm.n++
     const look = LOOK[zv.type]
-    const H = def.height * zv.scale
+    const H = this.heightOf(zv)
     const frozen = (zv.flags & ZF.frozen) !== 0
     const burning = (zv.flags & ZF.burning) !== 0
-    const stunned = (zv.flags & ZF.stunned) !== 0
     const enraged = (zv.flags & ZF.enraged) !== 0
     zv.frozenShown += ((frozen ? 1 : 0) - zv.frozenShown) * Math.min(1, dt * 8)
     zv.burnShown += ((burning ? 1 : 0) - zv.burnShown) * Math.min(1, dt * 8)
-    zv.flash = Math.max(0, zv.flash - dt * 7)
+    zv.flash = Math.max(0, zv.flash - dt * 6)
 
-    // Pose objetivo según la animación del servidor.
-    const target: Record<Pose, number> = { walk: 0, run: 0, attack: 0, idle: 0, roar: 0, slam: 0, stun: 0 }
-    if (stunned) target.stun = 1
-    else if (zv.anim === ZA.run || zv.anim === ZA.charge) target.run = 1
-    else if (zv.anim === ZA.attack) target.attack = 1
-    else if (zv.anim === ZA.roar) target.roar = 1
-    else if (zv.anim === ZA.slam) target.slam = 1
-    else if (zv.anim === ZA.idle || zv.anim === ZA.emerge) target.idle = 1
-    else target.walk = 1
-    const blend = Math.min(1, dt * 10)
-    for (const p of POSES) zv.w[p] += (target[p] - zv.w[p]) * blend
+    // Velocidad real (para sincronizar los pasos con el avance).
+    const alive = zv.dying < 0 && zv.sinking < 0
+    if (alive) {
+      const moved = Math.hypot(zv.x - zv.lastX, zv.z - zv.lastZ) / Math.max(dt, 1e-3)
+      zv.speed += (Math.min(moved, 0.3) - zv.speed) * Math.min(1, dt * 6)
+      zv.push = Math.max(0, zv.push - dt * 0.04)
+    }
+    zv.lastX = zv.x
+    zv.lastZ = zv.z
 
-    // El ciclo de pasos avanza según la velocidad real (sin deslizarse) y se detiene congelado.
-    const rate = (zv.w.run * 15 + zv.w.walk * 7 + zv.w.idle * 1.2 + zv.w.attack * 10 + zv.w.roar * 3 + zv.w.slam * 6) * (frozen ? 0.25 : 1)
-    zv.phase += dt * rate * (zv.type === 'larva' ? 1.6 : 1) * (enraged ? 1.25 : 1)
-    const ph = zv.phase
-    const sn = Math.sin(ph)
-    const r1 = ((zv.seed % 1000) / 1000) * 2 - 1
-    const w = zv.w
+    // Clip y mezcla.
+    if (alive) {
+      const want = this.clipFor(zv)
+      if (want.name !== zv.clip) {
+        if (zv.clip) {
+          zv.prevClip = zv.clip
+          zv.prevTime = zv.time
+          zv.blend = 1
+          zv.time = 0
+        }
+        zv.clip = want.name
+      }
+      const c = vat.clips.get(zv.clip)
+      if (c) zv.time += dt * (c.frames / c.duration) * want.rate * (frozen ? 0.25 : 1)
+      const pc = vat.clips.get(zv.prevClip)
+      if (pc) zv.prevTime += dt * (pc.frames / pc.duration)
+    }
+    zv.blend = Math.max(0, zv.blend - dt * 5)
+    const cur = vat.clips.get(zv.clip) ?? (vat.clips.get('Idle') as VatClip)
+    const prev = vat.clips.get(zv.prevClip) ?? cur
+    tm.clipA.setXYZW(i, cur.row, cur.frames, zv.time % cur.frames, 0)
+    tm.clipB.setXYZW(i, prev.row, prev.frames, zv.prevTime % prev.frames, zv.blend)
 
     // Aparición: sale del piso.
     const age = t - zv.bornAt
     const rise = Math.min(1, Math.max(0, age / 0.65))
     const riseEase = 1 - (1 - rise) * (1 - rise)
+    let y = -H * 0.9 * (1 - riseEase)
+    let yaw = zv.rot
+    let rx = 0
+    let rz = 0
+    // Retroceso visual por impacto.
+    let x = zv.x + zv.pushX * zv.push
+    let z = zv.z + zv.pushZ * zv.push
+    let sq = 1
+    let dim = 1
 
-    // Muerte: cae hacia atrás y se hunde. Infección: se hunde girando en el pozo.
-    let fall = 0
-    let sink = 0
-    let spin = 0
-    let squash = 1
     if (zv.dying >= 0) {
-      const k = Math.min(1, zv.dying / 0.45)
-      fall = -(k * k) * 1.45
-      sink = Math.max(0, zv.dying - 0.8) * 0.06
+      const d = zv.dying
+      yaw = zv.fallYaw
+      if (zv.fling) {
+        // Vuelo con giro hasta tocar el piso; después queda tendido boca arriba.
+        if (zv.vy !== 0 || zv.py > 0) {
+          zv.vy -= 1.9 * dt
+          zv.py += zv.vy * dt
+          zv.x += zv.vx * dt
+          zv.z += zv.vz * dt
+          zv.rx += zv.spinX * dt
+          zv.rz += zv.spinZ * dt
+          if (zv.py <= 0 && zv.vy < 0) {
+            zv.py = 0
+            zv.vy = zv.vy < -0.25 ? -zv.vy * 0.25 : 0
+            zv.vx *= 0.4
+            zv.vz *= 0.4
+            zv.spinX *= 0.3
+            zv.spinZ *= 0.3
+          }
+        } else {
+          zv.rx = wrapAngle(zv.rx)
+          zv.rx += (-Math.PI / 2 - zv.rx) * Math.min(1, dt * 8)
+          zv.rz = wrapAngle(zv.rz)
+          zv.rz += -zv.rz * Math.min(1, dt * 8)
+        }
+        x = zv.x
+        z = zv.z
+        y = zv.py
+        rx = zv.rx
+        rz = zv.rz
+      } else {
+        // Cae de espaldas con un rebote y se desliza un poco hacia atrás.
+        const k = Math.min(1, d / 0.38)
+        const bounce = d > 0.38 && d < 0.6 ? Math.sin(((d - 0.38) / 0.22) * Math.PI) * 0.12 : 0
+        rx = -(k * k * 1.5 - bounce)
+        const slide = H * 0.45 * (1 - Math.pow(1 - Math.min(1, d / 0.35), 2))
+        x = zv.x + zv.pushX * (zv.push + slide)
+        z = zv.z + zv.pushZ * (zv.push + slide)
+        y = 0
+      }
+      // Se queda un rato y se hunde en el piso.
+      if (d > 1.7) y -= (d - 1.7) * (d - 1.7) * 0.25 * (zv.type === 'boss' ? 0.4 : 1)
+      dim = Math.max(0.35, 1 - Math.max(0, d - 0.4) * 0.6)
     }
     if (zv.sinking >= 0) {
-      sink = zv.sinking * zv.sinking * 0.25
-      spin = zv.sinking * 9
-      squash = Math.max(0.05, 1 - zv.sinking * 1.4)
+      const k = zv.sinking
+      y = -k * k * H * 2.2
+      yaw = zv.rot + k * 10
+      sq = Math.max(0.1, 1 - k * 1.2)
     }
-    const bob = Math.abs(sn) * 0.03 * (w.walk + w.run * 1.6)
-    const y = -H * (1 - riseEase) - sink + bob * H
-    e.set(fall, zv.rot + spin + (zv.dying >= 0 ? 0 : 0), 0, 'YXZ')
+
+    // Matriz: posición, giro y proporciones del tipo. Al caer, el pivote está en los pies.
+    e.set(rx, yaw, rz, 'YXZ')
     q.setFromEuler(e)
-    root.compose(v.set(zv.x, y, zv.z), q, s.set(H * squash, H, H * squash))
+    const [px, py, pz] = look.prop
+    s.set(H * px * sq, H * py, H * pz * sq)
+    tmpM.compose(v.set(x, y, z), q, s)
+    tm.mesh.setMatrixAt(i, tmpM)
 
-    // Colores: tinte por hielo, fuego y destello de impacto.
-    const pick = (arr: Color[], k: number) => arr[(zv.seed >>> k) % arr.length]
-    const tint = (base: Color) => {
-      tmpC.copy(base)
-      if (zv.frozenShown > 0.01) tmpC.lerp(ICE, 0.65 * zv.frozenShown)
-      if (zv.burnShown > 0.01) tmpC.lerp(FIRE, 0.4 * zv.burnShown * (0.7 + 0.3 * Math.sin(t * 30 + zv.seed)))
-      if (zv.flash > 0) tmpC.lerp(WHITE, zv.flash * 0.75)
-      if (zv.dying > 0.5) tmpC.multiplyScalar(Math.max(0.25, 1 - (zv.dying - 0.5)))
-      return tmpC
-    }
-    const skin = pick(look.skin, 3)
-    const shirt = pick(look.shirt, 7)
-    const pants = pick(look.pants, 11)
-
-    if (zv.type === 'larva') {
-      // Cría: cuerpo de gusano que repta (cabeza + torso horizontal ondulante).
-      const wig = Math.sin(ph * 1.3) * 0.25
-      torsoM.multiplyMatrices(root, local(0, 0.08, -0.05, Math.PI / 2 - 0.15, wig, 0, 1.1, 1.3, 1.4))
-      put('torso', torsoM, tint(shirt))
-      headM.multiplyMatrices(root, local(0, 0.04 + Math.abs(sn) * 0.05, 0.18, 0.1, -wig, 0, look.head, look.head, look.head))
-      put('head', headM, tint(skin))
-      put('eyes', headM, look.eyes)
-      return
-    }
-
-    const lean = look.lean + w.run * 0.25 + w.attack * 0.2 - w.roar * 0.45 + w.slam * (Math.sin(ph) > 0 ? -0.3 : 0.45) + w.stun * 0.1
-    const sway = sn * 0.08 * (w.walk + w.run) + w.stun * Math.sin(t * 9) * 0.15 + r1 * 0.06
-    const hip = look.hip
-
-    // Piernas.
-    const legAmp = 0.5 * w.walk + 0.95 * w.run + 0.15 * w.attack + 0.2 * w.slam
-    const legScale = look.limb
-    for (const side of [-1, 1]) {
-      const swing = side * sn * legAmp
-      tmpM2.multiplyMatrices(root, local(side * 0.08 * look.wide, hip, 0, swing, 0, side * 0.04, legScale, hip / 0.45, legScale))
-      put('leg', tmpM2, tint(pants))
-    }
-
-    // Torso (gira desde la cadera).
-    torsoM.multiplyMatrices(root, local(0, hip, 0, lean, sn * 0.12 * w.walk, sway, look.wide, 1, look.wide * 0.95))
-    put('torso', torsoM, tint(shirt))
-
-    // Cabeza: inclinada, con sacudidas.
-    const tilt = 0.25 * r1 + Math.sin(t * 2.3 + zv.seed) * 0.08 + w.stun * Math.sin(t * 13) * 0.3
-    const nod = -w.roar * 0.55 + Math.sin(ph * 0.5) * 0.06 + w.attack * 0.2
-    headM.multiplyMatrices(torsoM, local(0, 0.36, 0.01, nod, Math.sin(t * 1.7 + zv.seed) * 0.25 * w.idle, tilt, look.head / look.wide, look.head, look.head / (look.wide * 0.95)))
-    put('head', headM, tint(skin))
-    put('eyes', headM, enraged ? WHITE : look.eyes)
-
-    // Brazos: hacia adelante (zombie), aleteando al correr, golpeando al atacar.
-    for (const side of [-1, 1]) {
-      const walkArm = -1.35 + Math.sin(ph * 0.5 + side) * 0.12
-      const runArm = side * sn * 1.1 - 0.4
-      const attackArm = -1.9 + Math.max(0, Math.sin(ph * 1.5 + (side > 0 ? 0 : 1.2))) * 1.6
-      const roarArm = -0.4
-      const slamArm = Math.sin(ph) > 0 ? -2.9 : -0.6
-      const idleArm = -1.1 + Math.sin(t * 1.3 + side + zv.seed) * 0.1
-      const stunArm = -0.2
-      const rx =
-        walkArm * w.walk + runArm * w.run + attackArm * w.attack + roarArm * w.roar + slamArm * w.slam + idleArm * w.idle + stunArm * w.stun
-      const rz = side * (0.12 + w.roar * 1.1 + w.slam * 0.2)
-      // Al aparecer, los brazos salen primero (como trepando del suelo).
-      const emerge = 1 - riseEase
-      tmpM2.multiplyMatrices(
-        torsoM,
-        local(side * 0.19, 0.33, 0, rx * (1 - emerge) - 2.8 * emerge, 0, rz, look.limb / look.wide, 1, look.limb / (look.wide * 0.95)),
-      )
-      put('arm', tmpM2, tint(zv.type === 'runner' ? shirt : skin))
-    }
-
-    // Extras por tipo.
-    if (zv.type === 'bloater') {
-      const pulse = 1 + Math.sin(t * 6 + zv.seed) * 0.06 + zv.flash * 0.15
-      tmpM2.multiplyMatrices(torsoM, local(0, 0, 0, 0, 0, 0, pulse / look.wide, pulse, pulse / (look.wide * 0.95)))
-      put('belly', tmpM2, tint(C('#9dd15a')))
-    } else if (zv.type === 'brute') {
-      put('pads', torsoM, tint(C('#5b5148')))
-    } else if (zv.type === 'mutant') {
-      const k = enraged ? 1.4 : 1
-      tmpM2.multiplyMatrices(torsoM, local(0, 0, 0, 0, 0, 0, k, k, k))
-      put('spikes', tmpM2, enraged ? C('#ff6af5') : C('#c07ad8'))
-    } else if (zv.type === 'boss') {
-      put('pads', torsoM, tint(C('#3b2f2a')))
-      tmpM2.multiplyMatrices(torsoM, local(0, 0, 0, 0, 0, 0, 1.2, 1.2, 1.2))
-      put('spikes', tmpM2, C('#8a2a1a'))
-      put('horns', headM, C('#d8c8a8'))
-      put('mouth', headM, enraged ? C('#ffcf3a') : C('#ff3a1a'))
-    }
-    void ZERO
+    // Variación de color por zombie y oscurecer al morir.
+    const tone = (0.88 + hash(zv.id, 4) * 0.24) * dim
+    col.setRGB(tone, tone * (0.95 + hash(zv.id, 5) * 0.1), tone)
+    tm.mesh.setColorAt(i, col)
+    const pulse = enraged ? 0.6 + Math.sin(t * 10 + zv.seed) * 0.4 : zv.type === 'boss' ? 0.3 : 0
+    tm.zfx.setXYZW(i, zv.flash, zv.frozenShown, zv.burnShown * (0.7 + 0.3 * Math.sin(t * 30 + zv.seed)), zv.dying >= 0 ? -0.7 : pulse)
   }
 
   /** Busca el zombie bajo un rayo (radio generoso para tocar con el dedo). */
@@ -493,20 +558,18 @@ export class Crowd {
       if (zv.dying >= 0 || zv.sinking >= 0) continue
       const def = ZDEFS[zv.type]
       const H = def.height * zv.scale
-      const R = Math.max(def.radius * zv.scale * slack, 0.012)
+      const R = Math.max(def.radius * zv.scale * slack, 0.014)
       // Rayo contra cápsula vertical aproximada: punto más cercano al eje del zombie.
       for (let k = 0; k <= 4; k++) {
         const cy = (H * k) / 4
-        const cx = zv.x
-        const cz = zv.z
-        const tx = cx - o.x
+        const tx = zv.x - o.x
         const ty = cy - o.y
-        const tz = cz - o.z
+        const tz = zv.z - o.z
         const tt = tx * d.x + ty * d.y + tz * d.z
         if (tt <= 0) continue
-        const px = o.x + d.x * tt - cx
+        const px = o.x + d.x * tt - zv.x
         const py = o.y + d.y * tt - cy
-        const pz = o.z + d.z * tt - cz
+        const pz = o.z + d.z * tt - zv.z
         if (px * px + py * py + pz * pz < R * R && tt < bestT) {
           bestT = tt
           best = zv
@@ -517,9 +580,13 @@ export class Crowd {
   }
 
   dispose(): void {
-    for (const p of Object.values(this.parts)) p.mesh.dispose()
+    this.disposed = true
+    for (const m of this.meshes.values()) m.mesh.dispose()
     for (const g of this.geos) g.dispose()
     for (const m of this.mats) m.dispose()
+    this.depth?.dispose()
+    this.vat?.texture.dispose()
+    this.vat?.geometry.dispose()
   }
 }
 

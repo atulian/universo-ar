@@ -249,6 +249,9 @@ export class Engine {
     this.orbit.autoRotate = speed
   }
 
+  /** Punto que mira la cámara virtual (coordenadas del área). */
+  readonly orbitTarget = new Vector3(0, 0.03, 0)
+
   setOrbit(yaw: number, pitch: number, dist: number): void {
     this.orbit.yaw = yaw
     this.orbit.pitch = pitch
@@ -258,10 +261,10 @@ export class Engine {
   private updateVirtualCamera(dt: number): void {
     this.orbit.yaw += this.orbit.autoRotate * dt
     const { yaw, pitch, dist } = this.orbit
-    const local = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist)
+    const local = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(dist).add(this.orbitTarget)
     this.area.updateMatrixWorld(true)
     const eye = local.clone().applyMatrix4(this.area.matrixWorld)
-    const target = new Vector3(0, 0.03, 0).applyMatrix4(this.area.matrixWorld)
+    const target = this.orbitTarget.clone().applyMatrix4(this.area.matrixWorld)
     const up = new Vector3(0, 1, 0).transformDirection(this.area.matrixWorld)
     const m = new Matrix4().lookAt(eye, target, up)
     m.setPosition(eye)

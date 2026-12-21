@@ -57,6 +57,12 @@ import {
   type ZDef,
   type ZSnapshot,
   type ZType,
+  CARDS,
+  EXPLOSIVE,
+  PERKS,
+  PERK_INDEX,
+  type Explosive,
+  type PerkId,
 } from '../../shared/zombies'
 import type { GameContext, ServerGame, ServerGameFactory } from './types'
 
@@ -105,6 +111,10 @@ interface Zombie {
   hitAAt: number
   hitB: string
   hitBAt: number
+  /** De dónde vino el último golpe y con qué fuerza (para que el cliente lo haga volar). */
+  srcX: number
+  srcZ: number
+  srcF: number
   boss: BossState | null
 }
 
@@ -133,6 +143,9 @@ interface Projectile {
   travelled: number
   gravity: boolean
   mult: number
+  /** Zombies que todavía puede atravesar (balas perforantes) y los que ya tocó. */
+  pierce: number
+  hitIds: number[]
 }
 
 interface Defender {
@@ -156,6 +169,9 @@ interface Defender {
   rapidUntil: number
   powerUntil: number
   lastSpecial: number
+  /** Niveles de cada carta (orden de PERKS) y cartas ofrecidas en la pausa. */
+  perks: number[]
+  offer: number[]
 }
 
 interface Stats {
@@ -221,6 +237,9 @@ class ZombieGame implements ServerGame {
   private mines: Mine[] = []
   private items: Item[] = []
   private blasts: Blast[] = []
+  /** Explosiones que llegan con demora (reacción en cadena). */
+  private delayed: { at: number; b: Blast }[] = []
+  private expl: { e: Explosive; hp: number }[] = []
   private defenders = new Map<string, Defender>()
   private scores = new Map<string, number>()
   private stats = new Map<string, Stats>()
@@ -247,6 +266,7 @@ class ZombieGame implements ServerGame {
     this.hz = d / 2
     this.map = generateCity(w, d, Math.floor(this.ctx.random() * 2 ** 31))
     for (const o of this.map.obstacles) if (o.kind === 'barricade') this.barHp.set(o.id, o.hp ?? BARRICADE_HP)
+    this.expl = this.map.explosives.map((e) => ({ e, hp: EXPLOSIVE[e.kind].hp }))
     this.rebuildField()
     // Las puertas tapadas se corren hacia adentro hasta encontrar calle; las que no llegan al
     // centro por ningún camino se descartan (un zombie ahí quedaría trabado para siempre).
@@ -291,6 +311,8 @@ class ZombieGame implements ServerGame {
       rapidUntil: 0,
       powerUntil: 0,
       lastSpecial: -1e9,
+      perks: PERKS.map(() => 0),
+      offer: [],
     })
     if (!this.scores.has(pid)) this.scores.set(pid, 0)
     if (!this.stats.has(pid)) this.stats.set(pid, { shots: 0, hits: 0, kills: 0, combos: 0, bosses: 0, specials: 0 })
@@ -344,6 +366,11 @@ class ZombieGame implements ServerGame {
         this.special(def, tx, tz)
         return
       }
+      case 'card': {
+        const i = Math.round(n(0))
+        if (this.phase === 'break' && def.offer.includes(i)) this.choosePerk(def, i)
+        return
+      }
       case 'pick': {
         const id = Math.round(n(0))
         const item = this.items.find((it) => it.id === id)
@@ -368,7 +395,8 @@ class ZombieGame implements ServerGame {
     const w = WEAPONS[wi]
     const rapid = now < def.rapidUntil ? ITEMS.rapid : 1
     // Tolerancia de 25 ms: el teléfono marca el ritmo con su propio reloj.
-    if (now - def.lastFire[wi] < w.cooldownMs * rapid - 25) return
+    const rate = 1 / (1 + CARDS.rate * this.lvl(def, 'rate'))
+    if (now - def.lastFire[wi] < w.cooldownMs * rapid * rate - 25) return
     if (w.charges && def.charges[wi] <= 0) return
     if (w.id === 'flamer' && def.fuel < 4) return
 
@@ -395,9 +423,9 @@ class ZombieGame implements ServerGame {
     if (st) st.shots++
     if (w.charges) {
       def.charges[wi]--
-      if (def.nextCharge[wi] < now) def.nextCharge[wi] = now + (w.rechargeMs ?? 5000)
+      if (def.nextCharge[wi] < now) def.nextCharge[wi] = now + this.rechargeMs(def, w)
     }
-    const mult = now < def.powerUntil ? ITEMS.power : 1
+    const mult = (now < def.powerUntil ? ITEMS.power : 1) * (1 + CARDS.dmg * this.lvl(def, 'dmg'))
     const ox = def.x + Math.sin(def.aim) * 0.009
     const oz = def.z + Math.cos(def.aim) * 0.009
     const oy = DEFENDER.muzzle
@@ -451,7 +479,8 @@ class ZombieGame implements ServerGame {
         vy = dy * w.speed
         vz = dz * w.speed
       }
-      const p: Projectile = { id: this.nextId++, owner: def.id, w, x: ox, y: oy, z: oz, vx, vy, vz, travelled: 0, gravity: w.id === 'grenade', mult }
+      const pierce = w.id === 'grenade' || w.id === 'freeze' ? 0 : this.lvl(def, 'pierce')
+      const p: Projectile = { id: this.nextId++, owner: def.id, w, x: ox, y: oy, z: oz, vx, vy, vz, travelled: 0, gravity: w.id === 'grenade', mult, pierce, hitIds: [] }
       this.projectiles.push(p)
       pr.push(p.id, ROUND(ox), ROUND(oy), ROUND(oz), ROUND(vx), ROUND(vy), ROUND(vz))
     }
@@ -643,6 +672,13 @@ class ZombieGame implements ServerGame {
     this.updateZombies(now, dt, false)
     this.updateProjectiles(now, dt)
     this.updateMines(now)
+    if (this.delayed.length) {
+      const due = this.delayed.filter((d) => d.at <= now)
+      if (due.length) {
+        this.delayed = this.delayed.filter((d) => d.at > now)
+        this.blasts.push(...due.map((d) => d.b))
+      }
+    }
     this.resolveBlasts()
     this.zombies = this.zombies.filter((z) => !z.dead)
     this.items = this.items.filter((it) => it.dieAt > now)
@@ -661,6 +697,12 @@ class ZombieGame implements ServerGame {
 
   private startWave(now: number): void {
     this.phase = 'wave'
+    // Las garrafas vuelven a aparecer; los autos quemados quedan como chatarra.
+    for (const ex of this.expl) if (ex.e.kind === 'tank') ex.hp = EXPLOSIVE.tank.hp
+    // Cartas que nadie eligió: se asigna una al azar.
+    for (const d of this.defenders.values()) {
+      if (d.offer.length) this.choosePerk(d, d.offer[Math.floor(this.ctx.random() * d.offer.length)])
+    }
     const def = waveDef(this.wave, Math.max(1, this.defenders.size))
     this.interval = def.interval
     // Grupos: los comunes llegan en manada; el resto de a uno o de a dos.
@@ -702,9 +744,10 @@ class ZombieGame implements ServerGame {
       return
     }
     this.phase = 'break'
-    this.phaseUntil = now + BREAK_MS
+    this.phaseUntil = now + Math.max(BREAK_MS, CARDS.pickMs)
+    for (const d of this.defenders.values()) d.offer = this.rollOffer(d)
     const next = WEAPONS.map((w, i) => (w.unlockWave === this.wave + 1 ? i : -1)).filter((i) => i >= 0)
-    this.ctx.emit({ k: 'zclear', n: this.wave, bonus, next, ms: BREAK_MS })
+    this.ctx.emit({ k: 'zclear', n: this.wave, bonus, next, ms: this.phaseUntil - now, cards: 1 })
   }
 
   private gameOver(outcome: 'victory' | 'defeat', now: number): void {
@@ -791,6 +834,9 @@ class ZombieGame implements ServerGame {
       hitAAt: -1e9,
       hitB: '',
       hitBAt: -1e9,
+      srcX: 0,
+      srcZ: 0,
+      srcF: 0,
       boss: null,
     }
     this.zombies.push(zz)
@@ -831,9 +877,10 @@ class ZombieGame implements ServerGame {
       d.fuel = Math.min(100, d.fuel + (now > d.firingUntil ? FLAME.fuelRegen * dt : 0))
       WEAPONS.forEach((w, i) => {
         if (!w.charges) return
-        if (d.charges[i] < w.charges && now >= d.nextCharge[i]) {
+        const max = w.charges + this.lvl(d, 'nade')
+        if (d.charges[i] < max && now >= d.nextCharge[i]) {
           d.charges[i]++
-          d.nextCharge[i] = d.charges[i] < w.charges ? now + (w.rechargeMs ?? 5000) : 0
+          d.nextCharge[i] = d.charges[i] < max ? now + this.rechargeMs(d, w) : 0
         }
       })
     }
@@ -1179,7 +1226,7 @@ class ZombieGame implements ServerGame {
     const mx = (ax + bx) / 2
     const mz = (az + bz) / 2
     for (const z of this.zombies) {
-      if (z.dead || now < z.emergeUntil - 300) continue
+      if (z.dead || now < z.emergeUntil - 300 || p.hitIds.includes(z.id)) continue
       if (Math.hypot(z.x - mx, z.z - mz) > len / 2 + z.radius + 0.01) continue
       const t = segmentCapsule(ax, ay, az, bx, by, bz, z.x, z.z, z.height, z.radius + PROJECTILE_RADIUS)
       if (t !== null && t < bestT) {
@@ -1196,6 +1243,20 @@ class ZombieGame implements ServerGame {
         hitO = o
       }
     }
+    // Garrafas (los autos son obstáculos: se detectan arriba y se dañan al impactar).
+    let hitE: { e: Explosive; hp: number } | null = null
+    for (const ex of this.expl) {
+      if (ex.hp <= 0 || ex.e.kind !== 'tank') continue
+      if (Math.hypot(ex.e.x - mx, ex.e.z - mz) > len / 2 + 0.03) continue
+      const t = segmentCapsule(ax, ay, az, bx, by, bz, ex.e.x, ex.e.z, EXPLOSIVE.tank.h, EXPLOSIVE.tank.hitR + PROJECTILE_RADIUS)
+      if (t !== null && t < bestT) {
+        bestT = t
+        hitZ = null
+        hitO = null
+        hitE = ex
+      }
+    }
+    if (hitO && hitO.kind === 'car') hitE = this.expl.find((ex) => ex.e.ob === hitO!.id && ex.hp > 0) ?? null
     let ground = false
     if (by <= 0 && bestT === Infinity) {
       bestT = ay / Math.max(ay - by, 1e-6)
@@ -1225,6 +1286,7 @@ class ZombieGame implements ServerGame {
     if (hitZ) {
       if (st) st.hits++
       let killed: boolean
+      let crit = false
       if (p.w.id === 'freeze') {
         // Congelante: daño leve y hielo en un área chica.
         killed = this.damage(hitZ, p.w.damage * p.mult, p.owner)
@@ -1236,11 +1298,37 @@ class ZombieGame implements ServerGame {
           }
         }
       } else {
-        killed = this.damage(hitZ, p.w.damage * p.mult, p.owner)
+        const owner = this.defenders.get(p.owner)
+        crit = !!owner && this.ctx.random() < CARDS.crit * this.lvl(owner, 'crit')
+        if (owner && this.lvl(owner, 'fire') > 0) {
+          hitZ.burnUntil = now + CARDS.burnMs
+          hitZ.burnBy = p.owner
+        }
+        const sl = Math.hypot(p.vx, p.vz) || 1
+        hitZ.srcX = hitZ.x - (p.vx / sl) * 0.1
+        hitZ.srcZ = hitZ.z - (p.vz / sl) * 0.1
+        hitZ.srcF = p.w.id === 'shotgun' ? 0.6 : 0
+        killed = this.damage(hitZ, p.w.damage * p.mult * (crit ? CARDS.critMult : 1), p.owner)
         // Retroceso leve en la dirección del disparo.
-        if (!killed && !hitZ.boss) this.nudge(hitZ, (p.vx / (Math.hypot(p.vx, p.vz) || 1)) * 0.0025, (p.vz / (Math.hypot(p.vx, p.vz) || 1)) * 0.0025)
+        if (!killed && !hitZ.boss) this.nudge(hitZ, (p.vx / sl) * 0.0025, (p.vz / sl) * 0.0025)
       }
-      this.ctx.emit({ k: 'zhit', id: p.id, p: [ROUND(hx), ROUND(hy), ROUND(hz)], z: hitZ.id, k2: killed ? 1 : 0, w: WEAPONS.indexOf(p.w) })
+      this.ctx.emit({ k: 'zhit', id: p.id, p: [ROUND(hx), ROUND(hy), ROUND(hz)], z: hitZ.id, k2: killed ? 1 : 0, w: WEAPONS.indexOf(p.w), cr: crit ? 1 : 0 })
+      if (p.pierce > 0) {
+        // Sigue de largo: atraviesa al zombie.
+        p.pierce--
+        p.hitIds.push(hitZ.id)
+        p.x = hx + p.vx * 0.002
+        p.y = hy
+        p.z = hz + p.vz * 0.002
+        p.travelled += len * bestT
+        return true
+      }
+      return false
+    }
+    if (hitE) {
+      if (st) st.hits++
+      this.damageExplosive(hitE, p.w.damage * p.mult, p.owner)
+      this.ctx.emit({ k: 'zhit', id: p.id, p: [ROUND(hx), ROUND(hy), ROUND(hz)], z: 0, ex: hitE.e.id, w: WEAPONS.indexOf(p.w) })
       return false
     }
     this.ctx.emit({ k: 'zhit', id: p.id, p: [ROUND(hx), ROUND(hy), ROUND(hz)], z: 0, o: hitO ? hitO.id : 0, g: ground ? 1 : 0, w: WEAPONS.indexOf(p.w) })
@@ -1283,8 +1371,17 @@ class ZombieGame implements ServerGame {
           const l = Math.hypot(z.x - b.x, z.z - b.z) || 1
           this.nudge(z, ((z.x - b.x) / l) * 0.008 * fall, ((z.z - b.z) / l) * 0.008 * fall)
         }
+        z.srcX = b.x
+        z.srcZ = b.z
+        z.srcF = b.kind === 'perk' ? 0.8 : b.kind === 'bloater' ? 1 : 1.3 * fall
         this.damage(z, b.damage * fall, b.by)
         hits++
+      }
+      // Las explosiones hacen estallar garrafas y autos cercanos (en cadena, con demora).
+      for (const ex of this.expl) {
+        if (ex.hp <= 0) continue
+        const d = Math.hypot(ex.e.x - b.x, ex.e.z - b.z)
+        if (d < b.radius + (ex.e.kind === 'car' ? 0.02 : 0.008)) this.damageExplosive(ex, b.damage * (1 - 0.5 * clamp(d / b.radius, 0, 1)) + 1, b.by)
       }
       if (b.by && hits) {
         const st = this.stats.get(b.by)
@@ -1350,7 +1447,7 @@ class ZombieGame implements ServerGame {
       }
       for (const pid of combo ? [killer, z.hitB] : [killer]) {
         const d = this.defenders.get(pid)
-        if (d) d.sp = Math.min(100, d.sp + SPECIAL.perKill * (z.boss ? 6 : 1) + (combo ? SPECIAL.perCombo : 0))
+        if (d) d.sp = Math.min(100, d.sp + (SPECIAL.perKill * (z.boss ? 6 : 1) + (combo ? SPECIAL.perCombo : 0)) * (1 + CARDS.adren * this.lvl(d, 'adren')))
       }
     }
     this.ctx.emit({
@@ -1361,7 +1458,13 @@ class ZombieGame implements ServerGame {
       pts,
       combo: combo ? z.hitB : '',
       p: [ROUND(z.x), ROUND(z.height * 0.5), ROUND(z.z)],
+      s: [ROUND(z.srcX), ROUND(z.srcZ), ROUND(z.srcF, 100)],
     })
+    // Carga explosiva: a veces la baja estalla y arrastra a los de al lado.
+    const kd = killer ? this.defenders.get(killer) : undefined
+    if (kd && z.type !== 'bloater' && this.ctx.random() < CARDS.boom * this.lvl(kd, 'boom')) {
+      this.blasts.push({ x: z.x, y: 0.01, z: z.z, radius: CARDS.boomRadius, damage: CARDS.boomDamage, by: killer, kind: 'perk', stunMs: 200 })
+    }
     if (z.type === 'bloater') {
       this.blasts.push({ x: z.x, y: z.height * 0.4, z: z.z, radius: BLOATER_BLAST.radius, damage: BLOATER_BLAST.damage, by: killer, kind: 'bloater', stunMs: 300 })
     }
@@ -1393,6 +1496,69 @@ class ZombieGame implements ServerGame {
   private addScore(pid: string, pts: number): void {
     if (!pid) return
     this.scores.set(pid, (this.scores.get(pid) ?? 0) + Math.round(pts))
+  }
+
+  // ───────────── Explosivos del mapa ─────────────
+
+  private damageExplosive(ex: { e: Explosive; hp: number }, amount: number, by: string): void {
+    if (ex.hp <= 0) return
+    ex.hp -= amount
+    if (ex.hp > 0) return
+    ex.hp = 0
+    const def = EXPLOSIVE[ex.e.kind]
+    const b: Blast = { x: ex.e.x, y: 0.01, z: ex.e.z, radius: def.radius, damage: def.damage, by, kind: ex.e.kind, stunMs: 500 }
+    this.delayed.push({ at: this.ctx.now() + EXPLOSIVE.chainMs, b })
+    this.ctx.emit({ k: 'zexplode', id: ex.e.id, kind: ex.e.kind, by, p: [ROUND(ex.e.x), ROUND(ex.e.z)], ms: EXPLOSIVE.chainMs })
+  }
+
+  // ───────────── Cartas de mejora ─────────────
+
+  private lvl(d: Defender, id: PerkId): number {
+    return d.perks[PERK_INDEX[id]] ?? 0
+  }
+
+  private rechargeMs(d: Defender, w: WeaponDef): number {
+    return (w.rechargeMs ?? 5000) * Math.pow(CARDS.nadeRecharge, this.lvl(d, 'nade'))
+  }
+
+  /** Tres cartas distintas que todavía se pueden subir; las de equipo, solo si sirven ahora. */
+  private rollOffer(d: Defender): number[] {
+    const damaged = this.map.obstacles.some((o) => o.kind === 'barricade' && (this.barHp.get(o.id) ?? 0) < BARRICADE_HP * 0.7)
+    const pool = PERKS.map((p, i) => ({ p, i })).filter(({ p, i }) => {
+      if (d.perks[i] >= p.max) return false
+      if (p.id === 'heal') return this.infection >= 12
+      if (p.id === 'fort') return damaged
+      if (p.id === 'nade') return this.wave + 1 >= 3
+      return true
+    })
+    shuffle(pool, this.ctx.random)
+    // La de equipo útil aparece primero si hay una (la infección alta es una urgencia).
+    pool.sort((a, b) => (b.p.team ? 1 : 0) - (a.p.team ? 1 : 0))
+    const urgent = pool.filter((x) => x.p.team).slice(0, 1)
+    const rest = pool.filter((x) => !x.p.team)
+    return [...urgent, ...rest].slice(0, CARDS.choices).map((x) => x.i)
+  }
+
+  private choosePerk(d: Defender, i: number): void {
+    const p = PERKS[i]
+    if (!p || d.perks[i] >= p.max) return
+    d.perks[i]++
+    d.offer = []
+    const now = this.ctx.now()
+    if (p.id === 'heal') this.infection = Math.max(0, this.infection - CARDS.heal)
+    if (p.id === 'fort') {
+      for (const o of this.map.obstacles) if (o.kind === 'barricade') this.barHp.set(o.id, Math.round(BARRICADE_HP * CARDS.fortHp))
+      this.rebuildField()
+    }
+    if (p.id === 'nade') {
+      WEAPONS.forEach((w, wi) => {
+        if (w.charges) d.charges[wi] = Math.min(w.charges + this.lvl(d, 'nade'), d.charges[wi] + 1)
+      })
+    }
+    this.ctx.emit({ k: 'zperk', by: d.id, p: i, lvl: d.perks[i] })
+    if (this.phase === 'break' && [...this.defenders.values()].every((x) => !x.offer.length)) {
+      this.phaseUntil = Math.min(this.phaseUntil, now + CARDS.afterAllMs)
+    }
   }
 
   // ───────────── Utilidades ─────────────
@@ -1476,6 +1642,7 @@ class ZombieGame implements ServerGame {
       f: now < d.firingUntil ? 1 : 0,
       s: now < d.stunUntil ? 1 : 0,
       bf: (now < d.rapidUntil ? BUFF.rapid : 0) | (now < d.powerUntil ? BUFF.power : 0),
+      pk: d.perks.slice(),
     }))
     const bar: number[] = []
     for (const o of this.map.obstacles) {
@@ -1507,6 +1674,8 @@ class ZombieGame implements ServerGame {
       left: this.queue.reduce((a, g) => a + g.length, 0) + (this.bossPending ? 1 : 0),
       it: this.items.flatMap((it) => [it.id, ITEM_KINDS.indexOf(it.kind), Math.round(it.x * 1000), Math.round(it.z * 1000)]),
       arms,
+      ex: this.expl.map((x) => Math.max(0, Math.round((x.hp / EXPLOSIVE[x.e.kind].hp) * 100))),
+      cards: Object.fromEntries([...this.defenders.values()].map((d) => [d.id, d.offer.slice()])),
     }
   }
 

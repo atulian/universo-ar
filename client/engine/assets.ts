@@ -3,8 +3,11 @@
 import { Box3, Color, MeshStandardMaterial, type AnimationClip, type Material, type Mesh, type Object3D } from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 
 const loader = new GLTFLoader()
+// Los modelos de personajes, zombies y ciudad vienen comprimidos (scripts/preparar-modelos.mjs).
+loader.setMeshoptDecoder(MeshoptDecoder)
 const cache = new Map<string, Promise<GLTF>>()
 
 export function assetUrl(path: string): string {
@@ -12,11 +15,13 @@ export function assetUrl(path: string): string {
 }
 
 /**
- * En la vista previa de una sola página no se pueden servir archivos .glb: el robot viaja
- * dentro del código (base64) y se interpreta sin descargar nada.
+ * En la vista previa de una sola página no se pueden servir archivos .glb: los modelos viajan
+ * dentro del código (base64) y se interpretan sin descargar nada.
  */
-async function loadInlineRobot(): Promise<GLTF> {
-  const { default: b64 } = await import('virtual:robot-glb')
+async function loadInline(path: string): Promise<GLTF> {
+  const { default: all } = await import('virtual:modelos')
+  const b64 = all[path]
+  if (!b64) throw new Error(`Modelo no incluido: ${path}`)
   const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
   return loader.parseAsync(bin.buffer, '')
 }
@@ -24,7 +29,7 @@ async function loadInlineRobot(): Promise<GLTF> {
 export function loadGLTF(path: string): Promise<GLTF> {
   let p = cache.get(path)
   if (!p) {
-    p = __INLINE_ROBOT__ && path === 'models/robot.glb' ? loadInlineRobot() : loader.loadAsync(assetUrl(path))
+    p = __INLINE_MODELS__ ? loadInline(path) : loader.loadAsync(assetUrl(path))
     cache.set(path, p)
     p.catch(() => cache.delete(path))
   }
@@ -74,6 +79,41 @@ export async function robotModel(color: string, accent: string): Promise<ModelIn
         std.emissiveIntensity = 0.25
         std.roughness = 0.2
       }
+    }
+  })
+  return inst
+}
+
+/**
+ * Sobreviviente humano de cada personaje (modelos CC0 de Quaternius). La ropa toma el color
+ * del personaje para reconocerlo de lejos.
+ */
+const HUMAN: Record<string, string> = {
+  volt: 'hombre-casual',
+  nova: 'mujer-casual',
+  kobalt: 'hombre-manga',
+  jade: 'mujer-musculosa',
+  brasa: 'hombre-camisa',
+  nimbus: 'mujer-campera',
+}
+
+export function humanPath(characterId: string): string {
+  return `models/${HUMAN[characterId] ?? 'hombre-casual'}.glb`
+}
+
+export async function humanModel(characterId: string, color: string): Promise<ModelInstance> {
+  const inst = await instantiate(humanPath(characterId))
+  const main = new Color(color)
+  inst.scene.traverse((o) => {
+    const m = o as Mesh
+    if (!m.isMesh) return
+    for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as MeshStandardMaterial[]) {
+      if (!mat.isMeshStandardMaterial) continue
+      mat.metalness = 0
+      mat.roughness = 0.8
+      if (mat.name === 'Shirt' || mat.name === 'Jacket') mat.color.copy(main)
+      else if (mat.name === 'LightJacket' || mat.name === 'Shirt2') mat.color.copy(main).multiplyScalar(0.55)
+      else if (mat.name === 'Eyes') mat.roughness = 0.2
     }
   })
   return inst

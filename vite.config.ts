@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import type { Plugin } from 'vite'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
@@ -10,14 +10,20 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 // En desarrollo, Vite sirve la web y reenvía /ws y /api al servidor Node (puerto 8787).
 // `npm run dev:https` agrega un certificado autofirmado para poder usar la cámara
 // desde teléfonos en la red local.
-// El robot en base64 para la vista previa (allí no se pueden servir archivos .glb).
-const inlineRobot: Plugin = {
-  name: 'uar-inline-robot',
-  resolveId: (id) => (id === 'virtual:robot-glb' ? '\0virtual:robot-glb' : null),
-  load: (id) =>
-    id === '\0virtual:robot-glb'
-      ? `export default ${JSON.stringify(readFileSync(here('./public/models/robot.glb')).toString('base64'))}`
-      : null,
+// Los modelos en base64 para la vista previa (allí no se pueden servir archivos .glb).
+const inlineModels: Plugin = {
+  name: 'uar-inline-models',
+  resolveId: (id) => (id === 'virtual:modelos' ? '\0virtual:modelos' : null),
+  load: (id) => {
+    if (id !== '\0virtual:modelos') return null
+    const dir = here('./public/models/')
+    const all = Object.fromEntries(
+      readdirSync(dir)
+        .filter((f) => f.endsWith('.glb'))
+        .map((f) => [`models/${f}`, readFileSync(dir + f).toString('base64')]),
+    )
+    return `export default ${JSON.stringify(all)}`
+  },
 }
 
 // Sin Node, las salas corren dentro del navegador:
@@ -31,8 +37,8 @@ export default defineConfig(({ mode }) => ({
   define: {
     __LOCAL_SERVER__: JSON.stringify(mode === 'pagina' || mode === 'estatico'),
     __P2P__: JSON.stringify(mode === 'estatico'),
-    // Solo la vista previa de Claude necesita el robot dentro del código (no sirve archivos .glb).
-    __INLINE_ROBOT__: JSON.stringify(mode === 'pagina'),
+    // Solo la vista previa de Claude necesita los modelos dentro del código (no sirve archivos .glb).
+    __INLINE_MODELS__: JSON.stringify(mode === 'pagina'),
   },
   resolve: {
     alias:
@@ -43,7 +49,7 @@ export default defineConfig(({ mode }) => ({
           ]
         : [],
   },
-  plugins: [react(), inlineRobot, ...(mode === 'https' ? [basicSsl()] : [])],
+  plugins: [react(), inlineModels, ...(mode === 'https' ? [basicSsl()] : [])],
   server: {
     port: 5173,
     proxy: {

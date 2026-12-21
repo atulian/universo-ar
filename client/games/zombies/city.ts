@@ -3,6 +3,7 @@
 // Escala real: el mapa típico mide 0,9 × 0,6 m; un edificio mide entre 4 y 16 cm.
 
 import {
+  Box3,
   BoxGeometry,
   BufferGeometry,
   CanvasTexture,
@@ -20,12 +21,15 @@ import {
   Sprite,
   SpriteMaterial,
   Vector3,
+  type Material,
+  type Object3D,
   type Texture,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { setAdditive } from '../../engine/fx/blending'
 import { glowTexture } from '../../engine/fx/textures'
-import { BARRICADE_HP, PLAZA_RADIUS, mulberry32, type CityMap, type Obstacle } from '../../../shared/zombies'
+import { loadGLTF } from '../../engine/assets'
+import { BARRICADE_HP, EXPLOSIVE, PLAZA_RADIUS, mulberry32, type CityMap, type Obstacle } from '../../../shared/zombies'
 
 // ───────────── Texturas pintadas en canvas ─────────────
 
@@ -300,8 +304,47 @@ export interface CityView {
   fires: Vector3[]
   lamps: Vector3[]
   ruins: Vector3[]
+  /** Garrafas y autos explosivos: posición (para los efectos) y si siguen enteros. */
+  explosives: Map<number, { kind: 'tank' | 'car'; pos: Vector3; alive: boolean; hp: number }>
+  /** Garrafa o auto intacto bajo el dedo (rayo en coordenadas del área), el más cercano. */
+  pickExplosive(origin: Vector3, dir: Vector3): Vector3 | null
+  /** Muestra un explosivo entero, dañado (titila) o ya estallado (chatarra quemada). */
+  setExplosive(id: number, hpPct: number): void
   update(t: number): void
   dispose(): void
+}
+
+/** Autos de Quaternius (CC0) para los obstáculos, según su variante. */
+const CAR_MODELS = ['auto-1', 'taxi', 'auto-2', 'camioneta', 'deportivo', 'auto-policia']
+
+/** Copia de un nodo del archivo de la ciudad, escalado para que su lado más largo mida `size`. */
+function placeModel(src: Object3D, size: number, axis: 'len' | 'height' = 'len'): Group {
+  const g = new Group()
+  const inst = src.clone(true)
+  inst.position.set(0, 0, 0)
+  inst.updateMatrixWorld(true)
+  const b = new Box3().setFromObject(inst)
+  const dims = new Vector3()
+  b.getSize(dims)
+  const ref = axis === 'height' ? dims.y : Math.max(dims.x, dims.z)
+  const k = size / Math.max(1e-6, ref)
+  inst.scale.multiplyScalar(k)
+  inst.position.set(-((b.min.x + b.max.x) / 2) * k, -b.min.y * k, -((b.min.z + b.max.z) / 2) * k)
+  // Si el modelo es más largo en X, se gira para que el largo quede en Z.
+  if (axis === 'len' && dims.x > dims.z) {
+    const pivot = new Group()
+    pivot.add(inst)
+    pivot.rotation.y = Math.PI / 2
+    g.add(pivot)
+  } else g.add(inst)
+  g.traverse((o) => {
+    const m = o as Mesh
+    if (m.isMesh) {
+      m.castShadow = true
+      m.receiveShadow = true
+    }
+  })
+  return g
 }
 
 export function buildCity(map: CityMap): CityView {
@@ -382,6 +425,7 @@ export function buildCity(map: CityMap): CityView {
   const barricades = new Map<number, { group: Group; obstacle: Obstacle; hp: number }>()
   const cars = new Batch()
   const containers = new Batch()
+  const carObs: Obstacle[] = []
 
   for (const o of map.obstacles) {
     switch (o.kind) {
@@ -451,6 +495,7 @@ export function buildCity(map: CityMap): CityView {
         break
       }
       case 'car': {
+        carObs.push(o)
         const c = new Color(CAR_COLORS[o.v % CAR_COLORS.length]).multiplyScalar(0.75)
         const long = o.w > o.d
         const L = long ? o.w : o.d
@@ -496,21 +541,16 @@ export function buildCity(map: CityMap): CityView {
   for (const p of map.props) {
     switch (p.kind) {
       case 'lamp':
-        details.add(cyl, at(p.x, 0.012, p.z, 0, 0.0012, 0.024, 0.0012), '#2a2c30')
-        details.add(box, at(p.x, 0.0245, p.z, 0, 0.004, 0.0015, 0.004), '#2a2c30')
-        lamps.push(new Vector3(p.x, 0.023, p.z))
+        lamps.push(new Vector3(p.x, 0.031, p.z))
         break
       case 'barrel':
-        details.add(cyl, at(p.x, 0.0045, p.z, 0, 0.0065, 0.009, 0.0065), p.v === 0 ? '#3e5c2f' : '#6b3b22')
-        if (p.v !== 2) fires.push(new Vector3(p.x, 0.0095, p.z))
+        if (p.v !== 2) fires.push(new Vector3(p.x, 0.013, p.z))
         break
       case 'hydrant':
         details.add(cyl, at(p.x, 0.003, p.z, 0, 0.004, 0.006, 0.004), '#b8322b')
         details.add(cyl, at(p.x, 0.0065, p.z, 0, 0.003, 0.002, 0.003), '#b8322b')
         break
       case 'sign':
-        details.add(cyl, at(p.x, 0.009, p.z, 0, 0.0008, 0.018, 0.0008), '#555')
-        details.add(box, at(p.x, 0.017, p.z, p.rot, 0.008, 0.006, 0.0008), '#c9a227')
         break
       case 'debris': {
         for (let k = 0; k < 4; k++) {
@@ -548,12 +588,107 @@ export function buildCity(map: CityMap): CityView {
   const rimMesh = new Mesh(rim.build(), detailMat)
   rimMesh.receiveShadow = true
   root.add(rimMesh)
+  // Autos simples mientras carga el archivo de modelos (y si no carga).
+  let carMesh: Mesh | null = null
   if (!cars.empty) {
-    const carMesh = new Mesh(cars.build(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35 }))
+    carMesh = new Mesh(cars.build(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35 }))
     carMesh.castShadow = true
     carMesh.receiveShadow = true
     root.add(carMesh)
   }
+
+  // ── Explosivos: garrafas y autos ──
+  const explosives = new Map<number, { kind: 'tank' | 'car'; pos: Vector3; alive: boolean; hp: number }>()
+  const exGroups = new Map<number, Group>()
+  const burnt = new MeshStandardMaterial({ color: '#1d1a18', roughness: 1, metalness: 0.1 })
+  const tankFallback = new Mesh(new CylinderGeometry(0.0055, 0.0055, EXPLOSIVE.tank.h, 12), new MeshStandardMaterial({ color: '#c8c8c8', roughness: 0.5 }))
+  tankFallback.position.y = EXPLOSIVE.tank.h / 2
+  for (const e of map.explosives) {
+    explosives.set(e.id, { kind: e.kind, pos: new Vector3(e.x, e.kind === 'car' ? 0.012 : EXPLOSIVE.tank.h * 0.6, e.z), alive: true, hp: 100 })
+    if (e.kind !== 'tank') continue
+    const g = new Group()
+    g.position.set(e.x, 0, e.z)
+    g.rotation.y = r() * 6.28
+    g.add(tankFallback.clone())
+    root.add(g)
+    exGroups.set(e.id, g)
+  }
+  const carGroups = new Map<number, Group>()
+  // Cinta de peligro roja bajo cada garrafa: se ve a distancia que eso explota.
+  const ringMat = new MeshBasicMaterial({ color: '#ff3b1f', transparent: true, opacity: 0.55, depthWrite: false })
+  const ringGeo = new CylinderGeometry(0.011, 0.011, 0.0006, 20, 1, true)
+  for (const g of exGroups.values()) {
+    const ring = new Mesh(ringGeo, ringMat)
+    ring.position.y = 0.0008
+    g.add(ring)
+  }
+
+  let disposed = false
+  void loadGLTF('models/ciudad.glb')
+    .then((gltf) => {
+      if (disposed) return
+      const node = (name: string) => gltf.scene.getObjectByName(name)
+      // Autos.
+      const carNodes = CAR_MODELS.map(node).filter((n): n is Object3D => !!n)
+      if (carNodes.length) {
+        if (carMesh) {
+          root.remove(carMesh)
+          carMesh.geometry.dispose()
+        }
+        for (const o of carObs) {
+          const long = o.w > o.d
+          const L = long ? o.w : o.d
+          const g = placeModel(carNodes[o.v % carNodes.length], L * 1.05)
+          g.position.set(o.x, 0, o.z)
+          g.rotation.y = (long ? Math.PI / 2 : 0) + o.rot
+          root.add(g)
+          carGroups.set(o.id, g)
+        }
+        for (const e of map.explosives) {
+          if (e.kind === 'car' && e.ob !== undefined && carGroups.has(e.ob)) exGroups.set(e.id, carGroups.get(e.ob)!)
+        }
+      }
+      // Garrafas.
+      const tank = node('garrafa')
+      if (tank) {
+        for (const e of map.explosives) {
+          if (e.kind !== 'tank') continue
+          const g = exGroups.get(e.id)
+          if (!g) continue
+          g.remove(g.children[0])
+          g.add(placeModel(tank, EXPLOSIVE.tank.h, 'height'))
+        }
+      }
+      // Faroles, carteles, tachos y conos.
+      const lamp = node('farol')
+      const stop = node('pare')
+      const light = node('semaforo')
+      const can = node('tacho')
+      const cone = node('cono')
+      for (const p of map.props) {
+        let src: Object3D | undefined
+        let h = 0
+        if (p.kind === 'lamp') {
+          src = lamp
+          h = 0.034
+        } else if (p.kind === 'sign') {
+          src = p.v === 0 && light ? light : stop
+          h = 0.026
+        } else if (p.kind === 'barrel') {
+          src = can
+          h = 0.013
+        } else if (p.kind === 'debris') {
+          src = cone
+          h = 0.009
+        }
+        if (!src) continue
+        const g = placeModel(src, h, 'height')
+        g.position.set(p.x, 0, p.z)
+        g.rotation.y = p.rot
+        root.add(g)
+      }
+    })
+    .catch(() => undefined)
   if (!containers.empty) {
     const cm = new Mesh(containers.build(), new MeshStandardMaterial({ map: containerTexture(), vertexColors: true, roughness: 0.7, metalness: 0.3 }))
     cm.castShadow = true
@@ -580,13 +715,80 @@ export function buildCity(map: CityMap): CityView {
     glows.push({ s, base: 0.8, flicker: 2, phase: r() * 10 })
   }
 
+  const blink: { g: Group; id: number }[] = []
   return {
     root,
     barricades,
     fires,
     lamps,
     ruins,
+    explosives,
+    pickExplosive(origin: Vector3, dir: Vector3) {
+      let best: Vector3 | null = null
+      let bestT = Infinity
+      for (const ex of explosives.values()) {
+        if (!ex.alive) continue
+        // Generoso a propósito: en un teléfono el dedo tapa el objetivo.
+        const r = ex.kind === 'car' ? 0.026 : 0.016
+        const t = ex.pos.clone().sub(origin).dot(dir)
+        if (t <= 0 || t >= bestT) continue
+        const c = origin.clone().addScaledVector(dir, t)
+        if (c.distanceTo(ex.pos) < r) {
+          bestT = t
+          best = ex.pos
+        }
+      }
+      return best ? best.clone() : null
+    },
+    setExplosive(id: number, hpPct: number) {
+      const ex = explosives.get(id)
+      if (!ex) return
+      const alive = hpPct > 0
+      ex.hp = hpPct
+      const g = exGroups.get(id)
+      if (ex.alive === alive) {
+        if (alive && hpPct < 100 && g && !blink.some((b) => b.id === id)) blink.push({ g, id })
+        return
+      }
+      ex.alive = alive
+      if (!g) return
+      if (ex.kind === 'tank') {
+        g.visible = alive
+        g.scale.setScalar(alive ? 0.01 : 1)
+        if (alive) blink.push({ g, id })
+      } else if (!alive) {
+        // Auto estallado: chatarra negra que sigue humeando.
+        g.traverse((o) => {
+          const m = o as Mesh
+          if (m.isMesh) m.material = burnt
+        })
+        g.position.y = -0.002
+        g.rotation.z = (r() - 0.5) * 0.25
+        fires.push(ex.pos.clone().setY(0.016))
+      }
+    },
     update(t: number) {
+      // Garrafas que reaparecen (crecen) o están dañadas (titilan en rojo).
+      for (let i = blink.length - 1; i >= 0; i--) {
+        const b = blink[i]
+        const ex = explosives.get(b.id)!
+        if (ex.kind === 'tank' && b.g.scale.x < 1) b.g.scale.setScalar(Math.min(1, b.g.scale.x + 0.05))
+        const hurt = ex.alive && ex.hp < 100
+        b.g.traverse((o) => {
+          const m = o as Mesh
+          if (!m.isMesh) return
+          const mat = m.material as MeshStandardMaterial
+          if (!mat.isMeshStandardMaterial || mat === burnt) return
+          if (!mat.userData.own) {
+            m.material = mat.clone()
+            ;(m.material as Material).userData.own = true
+          }
+          const own = m.material as MeshStandardMaterial
+          own.emissive.set('#ff2a10')
+          own.emissiveIntensity = hurt ? 0.35 + 0.35 * Math.sin(t * 18) : 0
+        })
+        if (!hurt && (ex.kind !== 'tank' || b.g.scale.x >= 1)) blink.splice(i, 1)
+      }
       for (const g of glows) {
         const m = g.s.material as SpriteMaterial
         if (g.flicker === 1) m.opacity = Math.sin(t * 13 + g.phase) > 0.85 || Math.sin(t * 3.1 + g.phase) > 0.97 ? 0.1 : g.base
@@ -598,6 +800,7 @@ export function buildCity(map: CityMap): CityView {
       }
     },
     dispose() {
+      disposed = true
       root.traverse((o) => {
         const mesh = o as Mesh
         if (mesh.isMesh) mesh.geometry.dispose()

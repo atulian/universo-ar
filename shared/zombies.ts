@@ -26,16 +26,16 @@ export interface ZDef {
 }
 
 export const ZDEFS: Record<ZType, ZDef> = {
-  walker: { type: 'walker', name: 'Común', hp: 3, speed: 0.027, radius: 0.011, height: 0.034, points: 10, infection: 7, weight: 1 },
-  runner: { type: 'runner', name: 'Corredor', hp: 2, speed: 0.068, radius: 0.0095, height: 0.032, points: 15, infection: 5, weight: 0.8 },
-  brute: { type: 'brute', name: 'Resistente', hp: 16, speed: 0.015, radius: 0.017, height: 0.05, points: 40, infection: 14, weight: 2.5 },
-  bloater: { type: 'bloater', name: 'Explosivo', hp: 4, speed: 0.019, radius: 0.015, height: 0.038, points: 25, infection: 10, weight: 1.6 },
-  mutant: { type: 'mutant', name: 'Mutante', hp: 9, speed: 0.026, radius: 0.013, height: 0.04, points: 35, infection: 9, weight: 1.5 },
-  larva: { type: 'larva', name: 'Cría', hp: 1, speed: 0.05, radius: 0.0075, height: 0.018, points: 5, infection: 3, weight: 0.4 },
-  boss: { type: 'boss', name: 'Coloso', hp: 140, speed: 0.011, radius: 0.03, height: 0.095, points: 500, infection: 45, weight: 8 },
+  walker: { type: 'walker', name: 'Común', hp: 3, speed: 0.03, radius: 0.0135, height: 0.048, points: 10, infection: 7, weight: 1 },
+  runner: { type: 'runner', name: 'Corredor', hp: 2, speed: 0.075, radius: 0.012, height: 0.046, points: 15, infection: 5, weight: 0.8 },
+  brute: { type: 'brute', name: 'Resistente', hp: 16, speed: 0.017, radius: 0.02, height: 0.066, points: 40, infection: 14, weight: 2.5 },
+  bloater: { type: 'bloater', name: 'Explosivo', hp: 4, speed: 0.021, radius: 0.018, height: 0.05, points: 25, infection: 10, weight: 1.6 },
+  mutant: { type: 'mutant', name: 'Mutante', hp: 9, speed: 0.029, radius: 0.0155, height: 0.056, points: 35, infection: 9, weight: 1.5 },
+  larva: { type: 'larva', name: 'Cría', hp: 1, speed: 0.055, radius: 0.0095, height: 0.022, points: 5, infection: 3, weight: 0.4 },
+  boss: { type: 'boss', name: 'Coloso', hp: 140, speed: 0.012, radius: 0.036, height: 0.13, points: 500, infection: 45, weight: 8 },
 }
 
-export const BLOATER_BLAST = { radius: 0.065, damage: 5 }
+export const BLOATER_BLAST = { radius: 0.07, damage: 5 }
 export const MUTANT_SPLIT = 3
 export const MUTANT_FAST_SPEED = 0.046
 /** Crías que salen del centro cada vez que un zombie lo alcanza. */
@@ -115,7 +115,7 @@ export const COMBO_WINDOW_MS = 1500
 export const DEFENDER = {
   ringRadius: 0.1,
   speed: 0.32,
-  height: 0.045,
+  height: 0.05,
   /** Altura de la boca del arma. */
   muzzle: 0.034,
   /** Distancia a la que un zombie lo agarra. */
@@ -142,6 +142,54 @@ export const ITEMS = {
   pickRadius: 0.03,
 }
 export const BUFF = { rapid: 1, power: 2 } as const
+
+// ───────────── Cartas de mejora (se elige una entre oleadas) ─────────────
+
+export type PerkId = 'dmg' | 'rate' | 'pierce' | 'crit' | 'boom' | 'nade' | 'adren' | 'fire' | 'heal' | 'fort'
+
+export interface PerkDef {
+  id: PerkId
+  name: string
+  text: string
+  /** Cuántas veces se puede elegir. */
+  max: number
+  /** La elige uno y beneficia a todo el equipo. */
+  team?: boolean
+}
+
+export const PERKS: PerkDef[] = [
+  { id: 'dmg', name: 'Calibre pesado', text: '+25 % de daño con todas las armas', max: 4 },
+  { id: 'rate', name: 'Gatillo rápido', text: 'Disparás un 18 % más rápido', max: 4 },
+  { id: 'pierce', name: 'Balas perforantes', text: 'Cada bala atraviesa un zombie más', max: 2 },
+  { id: 'crit', name: 'Tiro certero', text: '15 % de tiros críticos que hacen el triple', max: 3 },
+  { id: 'boom', name: 'Carga explosiva', text: 'Tus bajas explotan a veces y arrastran a otros', max: 3 },
+  { id: 'nade', name: 'Granadero', text: '+1 granada y +1 explosivo; recargan antes', max: 2 },
+  { id: 'adren', name: 'Adrenalina', text: 'El ataque especial se carga un 40 % más rápido', max: 2 },
+  { id: 'fire', name: 'Balas incendiarias', text: 'Tus balas prenden fuego a los zombies', max: 1 },
+  { id: 'heal', name: 'Purificar', text: 'Baja 25 puntos la infección del centro', max: 9, team: true },
+  { id: 'fort', name: 'Refuerzos', text: 'Barricadas nuevas y más resistentes', max: 9, team: true },
+]
+export const PERK_INDEX: Record<PerkId, number> = Object.fromEntries(PERKS.map((p, i) => [p.id, i])) as Record<PerkId, number>
+
+export const CARDS = {
+  choices: 3,
+  /** Tiempo para elegir; si no elige, se asigna una al azar. */
+  pickMs: 11000,
+  /** Cuando todos eligieron, la oleada arranca enseguida. */
+  afterAllMs: 1600,
+  dmg: 0.25,
+  rate: 0.18,
+  crit: 0.15,
+  critMult: 3,
+  boom: 0.2,
+  boomRadius: 0.06,
+  boomDamage: 4,
+  nadeRecharge: 0.7,
+  adren: 0.4,
+  burnMs: 1800,
+  heal: 25,
+  fortHp: 1.5,
+}
 
 // ───────────── Jefe ─────────────
 
@@ -256,6 +304,25 @@ export interface Prop {
   v: number
 }
 
+/** Garrafas y autos que explotan al recibir disparos (arrastran a los zombies cercanos). */
+export interface Explosive {
+  id: number
+  kind: 'tank' | 'car'
+  x: number
+  z: number
+  /** Autos: el obstáculo que representan (queda como chatarra quemada). */
+  ob?: number
+}
+
+export const EXPLOSIVE = {
+  /** Garrafa: dos tiros. Vuelve a aparecer en cada oleada. */
+  tank: { hp: 2, radius: 0.085, damage: 9, hitR: 0.011, h: 0.024 },
+  /** Auto: aguanta más y explota una sola vez por partida. */
+  car: { hp: 9, radius: 0.11, damage: 12, hitR: 0.02, h: 0.022 },
+  /** Demora de la reacción en cadena entre explosivos (ms). */
+  chainMs: 140,
+}
+
 export interface CityMap {
   w: number
   d: number
@@ -263,6 +330,7 @@ export interface CityMap {
   obstacles: Obstacle[]
   gates: Gate[]
   props: Prop[]
+  explosives: Explosive[]
   /** Calles (rectángulos) para dibujar el asfalto. */
   streets: { x: number; z: number; w: number; d: number }[]
 }
@@ -296,18 +364,19 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
   const rnd = mulberry32(seed)
   const hx = w / 2
   const hz = d / 2
-  const AV = 0.05 // ancho de avenida
-  const ST = 0.036 // ancho de calle secundaria
+  const AV = 0.064 // ancho de avenida
+  const ST = 0.048 // ancho de calle secundaria
   const SIDE = 0.006 // vereda
   const obstacles: Obstacle[] = []
   const props: Prop[] = []
+  const tanks: [number, number][] = []
   let nextId = 1
 
   // Calles en X (horizontales) y en Z (verticales): posiciones de su eje.
   const xLines: { at: number; width: number }[] = [{ at: 0, width: AV }]
   const zLines: { at: number; width: number }[] = [{ at: 0, width: AV }]
-  const spacingX = 0.2
-  const spacingZ = 0.17
+  const spacingX = 0.22
+  const spacingZ = 0.19
   for (let k = 1; k * spacingX < hx - 0.06; k++) {
     zLines.push({ at: k * spacingX + (rnd() - 0.5) * 0.02, width: ST }, { at: -k * spacingX + (rnd() - 0.5) * 0.02, width: ST })
   }
@@ -370,18 +439,21 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
         props.push({ kind: 'debris', x: cx + (rnd() - 0.5) * 0.03, z: cz + (rnd() - 0.5) * 0.03, rot: rnd() * 6.28, v: Math.floor(rnd() * 3) })
         continue
       }
-      if (roll < 0.24) {
-        // Playón con contenedores.
+      if (roll < 0.26) {
+        // Playón: autos chocados y contenedores, con garrafas entre medio.
         const n = 1 + Math.floor(rnd() * 3)
         for (let c = 0; c < n; c++) {
           const horiz = rnd() < 0.5
-          const cw = horiz ? 0.05 : 0.022
-          const cd = horiz ? 0.022 : 0.05
+          const car = rnd() < 0.6
+          const cw = car ? (horiz ? CAR_L : CAR_W) : horiz ? 0.05 : 0.022
+          const cd = car ? (horiz ? CAR_W : CAR_L) : horiz ? 0.022 : 0.05
           const px = x0 + cw / 2 + rnd() * Math.max(0, x1 - x0 - cw)
           const pz = z0 + cd / 2 + rnd() * Math.max(0, z1 - z0 - cd)
-          if (obstacles.some((o) => overlap(o, px, pz, cw + 0.006, cd + 0.006))) continue
-          obstacles.push({ id: nextId++, kind: 'container', x: px, z: pz, w: cw, d: cd, h: 0.022, v: Math.floor(rnd() * 4), rot: 0 })
+          if (obstacles.some((o) => overlap(o, px, pz, cw + 0.008, cd + 0.008))) continue
+          const id = nextId++
+          obstacles.push({ id, kind: car ? 'car' : 'container', x: px, z: pz, w: cw, d: cd, h: car ? CAR_H : 0.022, v: Math.floor(rnd() * 6), rot: car ? (rnd() - 0.5) * 0.5 : 0 })
         }
+        if (rnd() < 0.7) tanks.push([(x0 + x1) / 2 + (rnd() - 0.5) * 0.02, (z0 + z1) / 2 + (rnd() - 0.5) * 0.02])
         continue
       }
       // Edificios: uno o dos por manzana según el tamaño.
@@ -400,8 +472,9 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
         const bw = a1 - a0 - inset * 2
         const bd = b1 - b0 - inset * 2
         if (bw < 0.025 || bd < 0.025) continue
-        const tall = 0.035 + edge * 0.09 + rnd() * 0.04
-        const ruined = rnd() < 0.3
+        // Bajos cerca del centro y más altos en los bordes: no tapan la acción.
+        const tall = 0.045 + edge * 0.06 + rnd() * 0.025
+        const ruined = rnd() < 0.35
         obstacles.push({
           id: nextId++,
           kind: 'building',
@@ -409,7 +482,7 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
           z: (b0 + b1) / 2,
           w: bw,
           d: bd,
-          h: Math.min(0.16, ruined ? tall * 0.7 : tall),
+          h: Math.min(0.12, ruined ? tall * 0.6 : tall),
           v: Math.floor(rnd() * 6) + (ruined ? 10 : 0),
           rot: 0,
         })
@@ -417,21 +490,21 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
     }
   }
 
-  // Autos abandonados sobre las calles, contra el cordón (no tapan la calle entera).
-  const carCount = Math.round(4 + w * d * 18)
+  // Autos abandonados sobre las avenidas, contra el cordón (dejan pasar por el otro carril).
+  const carCount = Math.round(2 + w * d * 10)
   for (let c = 0, tries = 0; c < carCount && tries < 200; tries++) {
     const alongX = rnd() < 0.5
-    const line = alongX ? xLines[Math.floor(rnd() * xLines.length)] : zLines[Math.floor(rnd() * zLines.length)]
-    const t = (rnd() * 2 - 1) * ((alongX ? hx : hz) - 0.05)
-    if (Math.abs(t) < PLAZA_RADIUS + 0.05) continue
+    const line = alongX ? xLines[0] : zLines[0]
+    const t = (rnd() * 2 - 1) * ((alongX ? hx : hz) - 0.06)
+    if (Math.abs(t) < PLAZA_RADIUS + 0.06) continue
     const side = rnd() < 0.5 ? -1 : 1
-    const off = line.at + side * (line.width / 2 - 0.009)
+    const off = line.at + side * (line.width / 2 - CAR_W / 2 - 0.002)
     const cx = alongX ? t : off
     const cz = alongX ? off : t
-    const cw = alongX ? 0.038 : 0.017
-    const cd = alongX ? 0.017 : 0.038
+    const cw = alongX ? CAR_L : CAR_W
+    const cd = alongX ? CAR_W : CAR_L
     if (obstacles.some((o) => overlap(o, cx, cz, cw + 0.03, cd + 0.03))) continue
-    obstacles.push({ id: nextId++, kind: 'car', x: cx, z: cz, w: cw, d: cd, h: 0.016, v: Math.floor(rnd() * 6), rot: (rnd() - 0.5) * 0.4 })
+    obstacles.push({ id: nextId++, kind: 'car', x: cx, z: cz, w: cw, d: cd, h: CAR_H, v: Math.floor(rnd() * 6), rot: (rnd() - 0.5) * 0.3 })
     c++
   }
 
@@ -476,12 +549,28 @@ export function generateCity(w: number, d: number, seed: number): CityMap {
     if (Math.abs(t) < PLAZA_RADIUS + 0.03) continue
     const side = rnd() < 0.5 ? -1 : 1
     const off = (alongX ? s.z : s.x) + side * ((alongX ? s.d : s.w) / 2 + 0.002)
-    const kind = (['barrel', 'barrel', 'hydrant', 'sign'] as const)[Math.floor(rnd() * 4)]
-    props.push({ kind, x: alongX ? t : off, z: alongX ? off : t, rot: rnd() * 6.28, v: Math.floor(rnd() * 3) })
+    const kind = (['tank', 'barrel', 'hydrant', 'sign'] as const)[Math.floor(rnd() * 4)]
+    if (kind === 'tank') tanks.push([alongX ? t : off, alongX ? off : t])
+    else props.push({ kind, x: alongX ? t : off, z: alongX ? off : t, rot: rnd() * 6.28, v: Math.floor(rnd() * 3) })
   }
 
-  return { w, d, seed, obstacles, gates, props, streets }
+  // Explosivos: garrafas (lejos del anillo de los defensores) y todos los autos.
+  const explosives: Explosive[] = []
+  for (const [x, z] of tanks) {
+    if (Math.hypot(x, z) < PLAZA_RADIUS + 0.05) continue
+    if (obstacles.some((o) => overlap(o, x, z, 0.012, 0.012))) continue
+    if (explosives.some((e) => Math.hypot(e.x - x, e.z - z) < 0.03)) continue
+    explosives.push({ id: nextId++, kind: 'tank', x, z })
+  }
+  for (const o of obstacles) if (o.kind === 'car') explosives.push({ id: nextId++, kind: 'car', x: o.x, z: o.z, ob: o.id })
+
+  return { w, d, seed, obstacles, gates, props, streets, explosives }
 }
+
+/** Autos: largo, ancho y alto. */
+const CAR_L = 0.05
+const CAR_W = 0.023
+const CAR_H = 0.019
 
 function overlap(o: Obstacle, x: number, z: number, w: number, d: number): boolean {
   return Math.abs(o.x - x) * 2 < o.w + w && Math.abs(o.z - z) * 2 < o.d + d
@@ -741,6 +830,8 @@ export interface DefenderSnap {
   s: 0 | 1
   /** Mejoras activas (BUFF). */
   bf: number
+  /** Cartas elegidas: niveles en el orden de PERKS. */
+  pk: number[]
 }
 
 export interface ZSnapshot {
@@ -769,4 +860,8 @@ export interface ZSnapshot {
   it: number[]
   /** Armas habilitadas en esta oleada. */
   arms: number
+  /** Explosivos del mapa: vida (%) en el orden de map.explosives; 0 = ya explotó. */
+  ex: number[]
+  /** Cartas ofrecidas en la pausa: por jugador, índices en PERKS (vacío si ya eligió). */
+  cards: Record<string, number[]>
 }

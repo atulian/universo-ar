@@ -24,6 +24,7 @@ import {
   BUFF,
   DEFENDER,
   ITEM_KINDS,
+  PERKS,
   PIT_RADIUS,
   WEAPONS,
   ZDEFS,
@@ -37,7 +38,8 @@ import {
 import { Animator } from '../../engine/Animator'
 import { audio, type Sfx } from '../../engine/audio'
 import { haptic } from '../../engine/haptics'
-import { fitHeight, robotModel } from '../../engine/assets'
+import { fitHeight, humanModel } from '../../engine/assets'
+import { findArms, gunModel, reach, withAliases, type Arms } from './survivor'
 import { labelTexture } from '../../engine/fx/textures'
 import { HudStore, type ClientGame, type GameContext, type PointerInput } from '../types'
 import { buildCity, buildPit, type CityView, type PitView } from './city'
@@ -83,6 +85,11 @@ export interface ZHud {
   virtual: boolean
   /** Zombies vivos en la mesa. */
   alive: number
+  /** Cartas de mejora que me ofrecen ahora (índices en PERKS) y las que ya tengo. */
+  cards: number[]
+  perks: number[]
+  /** Racha de bajas seguidas (DOBLE, TRIPLE...). */
+  streak: { id: number; n: number; text: string } | null
 }
 
 interface ParsedSnap {
@@ -114,6 +121,11 @@ interface DefView {
   lastFlash: number
   weapon: number
   dead: boolean
+  /** Brazos del humano (para sostener el arma) y modelo de arma actual. */
+  arms: Arms | null
+  side: number
+  gunKind: string
+  gunModel: Group | null
 }
 
 interface Firing {
@@ -137,7 +149,10 @@ const INTERP_DELAY = 100
 const STAND_EVERY_MS = 250
 const BLOOD = '#7a160f'
 const GOO = '#3d6b16'
-const BOOM_COLOR: Record<string, string> = { grenade: '#ffb347', mine: '#ff5a3d', bloater: '#9cff3d', special: '#ffd23f' }
+const BOOM_COLOR: Record<string, string> = { grenade: '#ffb347', mine: '#ff5a3d', bloater: '#9cff3d', special: '#ffd23f', tank: '#ff8a2a', car: '#ff6a1a', perk: '#ffb347' }
+/** Textos de racha: bajas propias seguidas (menos de 1,4 s entre una y otra). */
+const STREAK_TEXT = ['', '', '¡DOBLE!', '¡TRIPLE!', '¡CUÁDRUPLE!', '¡MASACRE!', '¡IMPARABLE!', '¡LEYENDA!']
+const STREAK_GAP_MS = 1400
 const SHOT_SFX: Record<string, Sfx> = { pistol: 'pistol', shotgun: 'shotgun', rifle: 'rifle', grenade: 'launch', freeze: 'freeze' }
 const ITEM_TEXT: Record<ItemKind, string> = {
   rapid: 'Disparo rápido',
@@ -150,6 +165,14 @@ export class ZombieGame implements ClientGame {
   private root = new Group()
   private world = new Group()
   private crowd = new Crowd()
+  private cardSent = false
+  private streakN = 0
+  private streakAt = 0
+  private streakId = 0
+  /** Congela un instante las animaciones en los golpes fuertes (sensación de impacto). */
+  private hitStop = 0
+  /** Cámara lenta (muerte del jefe). */
+  private slowMo = 0
   private projectiles: Projectiles
   private lightning = new Lightning()
   private flames = new Map<string, FlameJet>()
@@ -221,6 +244,9 @@ export class ZombieGame implements ClientGame {
       infPulse: 0,
       virtual,
       alive: 0,
+      cards: [],
+      perks: PERKS.map(() => 0),
+      streak: null,
     })
     const me = ctx.room().players.find((p) => p.id === ctx.playerId)
     if (me) this.myColor = getCharacter(me.characterId).accent
@@ -302,17 +328,26 @@ export class ZombieGame implements ClientGame {
       stunned: false,
       moving: 0,
       lastFlash: 0,
-      weapon: 0,
+      weapon: -1,
       dead: false,
+      arms: null,
+      side: 1,
+      gunKind: '',
+      gunModel: null,
     }
     this.defs.set(id, dv)
-    void robotModel(ch.color, ch.accent)
+    void humanModel(player?.characterId ?? '', ch.color)
       .then((inst) => {
         if (this.disposed || this.defs.get(id) !== dv) return
         fitHeight(inst.scene, DEFENDER.height)
         dv.body.add(inst.scene)
-        dv.animator = new Animator(inst.scene, inst.animations)
+        dv.animator = new Animator(inst.scene, withAliases(inst.animations))
         dv.animator.play('Idle', { fade: 0 })
+        dv.arms = findArms(inst.scene)
+        if (dv.arms) {
+          dv.side = dv.arms.side
+          dv.gun.position.x = dv.side * 0.003
+        }
       })
       .catch(() => {
         // Sin modelo: un cuerpo simple del color del personaje para que igual se vea al defensor.
@@ -342,7 +377,7 @@ export class ZombieGame implements ClientGame {
     tip.position.set(0, 0.001, 0.018)
     body.castShadow = true
     g.add(body, barrel, tip)
-    g.position.set(0.004, DEFENDER.muzzle - 0.002, 0.006)
+    g.position.set(0.003, DEFENDER.muzzle - 0.003, 0.008)
     g.userData.tip = tip
     return g
   }
@@ -404,12 +439,20 @@ export class ZombieGame implements ClientGame {
       next: s.next,
       left: s.left,
       alive: Math.floor(s.z.length / Z_STRIDE),
+      cards: this.cardSent && s.phase === 'break' ? [] : (s.cards?.[this.ctx.playerId] ?? []),
+      perks: mine?.pk ?? prev.perks,
     })
+    if (s.phase !== 'break') this.cardSent = false
     this.tutorial(s)
   }
 
   /** Barricadas, explosivos y mejoras: aparecen y desaparecen según el servidor. */
   private syncStatic(s: ZSnapshot): void {
+    if (this.city && s.ex) {
+      const list = this.city.explosives
+      let i = 0
+      for (const id of list.keys()) this.city.setExplosive(id, s.ex[i++] ?? 100)
+    }
     if (this.city) {
       const standing = new Map<number, number>()
       for (let i = 0; i + 1 < s.bar.length; i += 2) standing.set(s.bar[i], s.bar[i + 1])
@@ -501,7 +544,7 @@ export class ZombieGame implements ClientGame {
         const dv = this.defs.get(by)
         if (dv) {
           dv.recoil = wd.id === 'shotgun' ? 1 : 0.6
-          dv.weapon = w
+          if (dv.weapon !== w) this.swapGun(dv, w)
         }
         if (by !== me && pr.length >= 4) {
           const o = new Vector3(pr[1], pr[2], pr[3])
@@ -516,7 +559,18 @@ export class ZombieGame implements ClientGame {
         const p = p2(ev.p)
         const w = num(ev.w)
         const wd = WEAPONS[w] ?? WEAPONS[0]
-        const onEnd = () => this.hitEffect(p, wd.id, num(ev.z), num(ev.k2) === 1, num(ev.o) > 0, num(ev.g) === 1, num(ev.miss) === 1, id)
+        const crit = num(ev.cr) === 1
+        const zid = num(ev.z)
+        const onEnd = () => {
+          this.hitEffect(p, wd.id, zid, num(ev.k2) === 1, num(ev.o) > 0 || num(ev.ex) > 0, num(ev.g) === 1, num(ev.miss) === 1, id)
+          const zv = zid > 0 ? this.crowd.views.get(zid) : undefined
+          if (zv && num(ev.k2) !== 1) this.crowd.hit(zid, zv.x - p.x, zv.z - p.z, wd.id === 'shotgun' ? 1.6 : crit ? 2 : 1)
+          if (crit) {
+            fx.floatText(p.clone().setY(p.y + 0.02), 'CRÍTICO', '#ffd23f', 0.024)
+            fx.sparks.burst(p, { count: 14, color: '#ffe27a', whiten: 0.6, speed: [0.08, 0.25], life: [0.15, 0.35], size: [0.002, 0.005] })
+            this.hitStop = Math.max(this.hitStop, 0.045)
+          }
+        }
         if (!this.projectiles.finish(id, p, onEnd)) onEnd()
         break
       }
@@ -605,9 +659,12 @@ export class ZombieGame implements ClientGame {
         const t = Z_TYPES[num(ev.t)] ?? 'walker'
         const by = String(ev.by)
         const killer = this.defs.get(by)
-        const kx = killer ? p.x - killer.x : 0
-        const kz = killer ? p.z - killer.z : 0
-        this.crowd.kill(zid, kx, kz)
+        const src = arr(ev.s)
+        const force = src.length >= 3 ? src[2] : 0
+        const kx = src.length >= 2 ? p.x - src[0] : killer ? p.x - killer.x : 0
+        const kz = src.length >= 2 ? p.z - src[1] : killer ? p.z - killer.z : 0
+        this.crowd.kill(zid, kx, kz, force >= 0.75 ? force : 0)
+        if (by === me) this.countStreak()
         const big = t === 'brute' || t === 'boss'
         fx.sparks.burst(p, { count: big ? 26 : 14, color: t === 'mutant' || t === 'larva' ? '#7a2fd0' : BLOOD, whiten: 0.1, speed: [0.06, 0.2], life: [0.25, 0.55], size: [0.003, 0.007], gravity: new Vector3(0, -0.9, 0), drag: 1.5 })
         this.decals.add(p.x, p.z, (big ? 0.03 : 0.018) * (0.8 + Math.random() * 0.4), t === 'bloater' ? GOO : '#3a0c08', 10)
@@ -683,7 +740,8 @@ export class ZombieGame implements ClientGame {
         audio.setMusicIntensity(0.35)
         if (!ev.last) {
           const next = arr(ev.next)
-          this.banner(`Oleada ${n} superada`, next.length ? `+${bonus} · Próxima arma: ${WEAPONS[next[0]].name}` : `+${bonus} puntos para cada uno`, 'clear', 2600)
+          this.banner(`Oleada ${n} superada`, next.length ? `+${bonus} · Próxima arma: ${WEAPONS[next[0]].name}` : `+${bonus} puntos para cada uno`, 'clear', 2000)
+          if (ev.cards) this.cardSent = false
         }
         break
       }
@@ -691,6 +749,43 @@ export class ZombieGame implements ClientGame {
       case 'zboss':
         this.bossEvent(ev)
         break
+
+      case 'zexplode': {
+        // La garrafa o el auto chisporrotea un instante antes de estallar (la explosión llega con zboom).
+        const pa = arr(ev.p)
+        const p = new Vector3(pa[0] ?? 0, ev.kind === 'car' ? 0.014 : 0.016, pa[1] ?? 0)
+        fx.flash(p, '#ffcf6a', ev.kind === 'car' ? 0.06 : 0.04, 0.12)
+        fx.sparks.burst(p, { count: 18, color: '#ffd27a', whiten: 0.6, speed: [0.05, 0.2], life: [0.1, 0.25], size: [0.002, 0.004] })
+        audio.play('fuse', p)
+        break
+      }
+
+      case 'zperk': {
+        const pi = num(ev.p)
+        const perk = PERKS[pi]
+        if (!perk) break
+        const who = String(ev.by)
+        if (who === me) {
+          audio.play('unlock')
+          haptic('success')
+          this.flashHint(`${perk.name}: ${perk.text.charAt(0).toLowerCase()}${perk.text.slice(1)}`, 2600)
+        } else if (perk.team) {
+          const name = this.ctx.room().players.find((x) => x.id === who)?.name ?? 'Tu compañero'
+          this.flashHint(`${name} eligió ${perk.name}`, 2200)
+        }
+        const dv = this.defs.get(who)
+        if (dv) {
+          const at = new Vector3(dv.x, 0.03, dv.z)
+          fx.ring(at.clone().setY(0.003), dv.accent, 0.04, 0.5)
+          fx.sparks.burst(at, { count: 20, color: dv.accent, whiten: 0.5, speed: [0.03, 0.12], life: [0.4, 0.8], size: [0.002, 0.005], gravity: new Vector3(0, 0.08, 0) })
+        }
+        if (perk.id === 'heal') {
+          const c = new Vector3(0, 0.01, 0)
+          fx.ring(c, '#4be39a', 0.2, 0.9)
+          fx.flash(c, '#4be39a', 0.1, 0.4)
+        }
+        break
+      }
 
       case 'zmutate': {
         const pa = arr(ev.p)
@@ -832,6 +927,30 @@ export class ZombieGame implements ClientGame {
     }
   }
 
+  /** Elegir una carta de mejora en la pausa entre oleadas. */
+  chooseCard(i: number): void {
+    if (!this.hud.state.cards.includes(i)) return
+    this.cardSent = true
+    this.ctx.send({ k: 'action', a: 'card', data: [i] })
+    this.hud.set({ cards: [] })
+    haptic('select')
+    audio.play('tap')
+  }
+
+  private countStreak(): void {
+    const now = performance.now()
+    this.streakN = now - this.streakAt < STREAK_GAP_MS ? this.streakN + 1 : 1
+    this.streakAt = now
+    if (this.streakN < 2) return
+    const text = STREAK_TEXT[Math.min(this.streakN, STREAK_TEXT.length - 1)]
+    this.hud.set({ streak: { id: ++this.streakId, n: this.streakN, text } })
+    const id = this.streakId
+    setTimeout(() => {
+      if (this.hud.state.streak?.id === id) this.hud.set({ streak: null })
+    }, 1500)
+    if (this.streakN >= 4) haptic('heavy')
+  }
+
   private hitEffect(p: Vector3, w: string, zid: number, killed: boolean, obstacle: boolean, ground: boolean, miss: boolean, _pid: number): void {
     const fx = this.ctx.engine.fx
     if (w === 'grenade') {
@@ -880,6 +999,7 @@ export class ZombieGame implements ClientGame {
 
   private blast(kind: string, p: Vector3, r: number, by: string): void {
     const fx = this.ctx.engine.fx
+    if (kind === 'car' || kind === 'tank' || kind === 'boss') this.hitStop = Math.max(this.hitStop, kind === 'car' ? 0.07 : 0.05)
     const dv = this.defs.get(by)
     const color = kind === 'special' ? (dv?.accent ?? BOOM_COLOR.special) : (BOOM_COLOR[kind] ?? '#ffb347')
     const s = r / 0.075
@@ -893,7 +1013,16 @@ export class ZombieGame implements ClientGame {
     fx.flash(p, color, 0.16 * s, 0.22)
     fx.ring(ground, color, r * 1.15, 0.45)
     this.decals.add(p.x, p.z, r * 0.75, kind === 'bloater' ? '#3a5a1a' : '#241e1a', 12, 0.5)
-    const big = kind === 'special' || kind === 'mine' || r > 0.085
+    if (kind === 'tank' || kind === 'car') {
+      // Bola de fuego que sube, columna de humo negro y pedazos que vuelan.
+      const k = kind === 'car' ? 1.4 : 1
+      fx.smoke.burst(p.clone().setY(0.02), { count: 10 * k, color: '#ff7a1a', speed: [0.03, 0.12 * k], life: [0.35, 0.6], size: [0.025 * k, 0.045 * k], gravity: new Vector3(0, 0.25, 0), drag: 2, grow: 1.8, radius: 0.01 * k, opacity: 0.9 })
+      fx.smoke.burst(p.clone().setY(0.03), { count: 8 * k, color: '#2a2420', speed: [0.02, 0.06], life: [1.6, 2.6], size: [0.03 * k, 0.05 * k], gravity: new Vector3(0, 0.07, 0), grow: 2.2, radius: 0.015, opacity: 0.6 })
+      fx.sparks.burst(p, { count: 22 * k, color: '#2b2622', speed: [0.25, 0.6 * k], life: [0.7, 1.2], size: [0.003, 0.007 * k], gravity: new Vector3(0, -1.8, 0), dir: new Vector3(0, 1, 0), spread: 1.1 })
+      fx.sparks.burst(p, { count: 30 * k, color: '#ffb347', whiten: 0.7, speed: [0.2, 0.55 * k], life: [0.4, 0.9], size: [0.0015, 0.003], gravity: new Vector3(0, -1.2, 0), dir: new Vector3(0, 1, 0), spread: 1.2 })
+      this.shake = Math.max(this.shake, 1.1 * k)
+    }
+    const big = kind === 'special' || kind === 'mine' || kind === 'car' || kind === 'tank' || r > 0.085
     audio.play(big ? 'bigblast' : 'blast', p)
     this.shake = Math.max(this.shake, big ? 1 : 0.55)
     const d = this.distanceToMe(p)
@@ -967,6 +1096,7 @@ export class ZombieGame implements ClientGame {
         break
       case 'die': {
         const fx2 = this.ctx.engine.fx
+        this.slowMo = 1.3
         haptic('success')
         audio.play('bigblast', p)
         this.shake = Math.max(this.shake, 1.4)
@@ -1128,7 +1258,7 @@ export class ZombieGame implements ClientGame {
           return true
         }
       }
-      const onZombie = !!this.crowd.pick(ray.origin, ray.direction)
+      const onZombie = !!this.crowd.pick(ray.origin, ray.direction) || !!this.city?.pickExplosive(ray.origin, ray.direction)
       // Sin cámara: arrastrar desde fuera de la mesa gira la vista. Sobre la
       // ciudad el dedo siempre dispara (girar con dos dedos), así apuntar
       // rápido nunca mueve la cámara sin querer.
@@ -1193,9 +1323,13 @@ export class ZombieGame implements ClientGame {
     const zv = this.crowd.pick(ray.origin, ray.direction)
     let target: Vector3 | null
     let targetId = 0
+    const boom = zv || w.id === 'mine' ? null : this.city?.pickExplosive(ray.origin, ray.direction) ?? null
     if (zv && w.id !== 'mine') {
       target = new Vector3(zv.x, ZDEFS[zv.type].height * zv.scale * 0.55, zv.z)
       targetId = zv.id
+    } else if (boom) {
+      // Garrafa o auto: se apunta al centro, no al piso detrás.
+      target = boom
     } else {
       target = engine.surfacePoint(f.x, f.y)
     }
@@ -1241,7 +1375,12 @@ export class ZombieGame implements ClientGame {
     }
     if (this.firing) this.tryFire()
     this.applySnapshots(dt)
-    this.crowd.update(dt, time)
+    // Golpes fuertes: las animaciones se congelan un instante. Muerte del jefe: cámara lenta.
+    // Solo afecta lo que se dibuja; las posiciones siguen llegando del servidor.
+    this.hitStop = Math.max(0, this.hitStop - dt)
+    this.slowMo = Math.max(0, this.slowMo - dt)
+    const vdt = this.hitStop > 0 ? dt * 0.05 : this.slowMo > 0 ? dt * 0.3 : dt
+    this.crowd.update(vdt, time)
     this.projectiles.update(dt)
     this.lightning.update(dt)
     for (const j of this.flames.values()) j.update(dt, time)
@@ -1380,8 +1519,10 @@ export class ZombieGame implements ClientGame {
     dv.group.position.set(x, 0, z)
     dv.group.rotation.y = dv.r
     dv.recoil = Math.max(0, dv.recoil - dt * 7)
-    dv.gun.position.z = 0.006 - dv.recoil * 0.004
+    dv.gun.position.z = 0.008 - dv.recoil * 0.004
     dv.gun.rotation.x = -dv.recoil * 0.35
+    const wi = mine ? this.hud.state.weapon : db.w
+    if (wi !== dv.weapon) this.swapGun(dv, wi)
     const wcolor = WEAPONS[mine ? this.hud.state.weapon : db.w]?.color ?? '#ffffff'
     ;(dv.gunTip.material as MeshBasicMaterial).color.set(wcolor)
     const ring = dv.marker.material as MeshBasicMaterial
@@ -1389,7 +1530,7 @@ export class ZombieGame implements ClientGame {
     ring.color.set(stunned ? '#ff3b3b' : db.bf ? '#ffd23f' : dv.accent)
     ring.opacity = 0.6 + Math.sin(this.time * (db.bf ? 8 : 2)) * 0.25
     if (!dv.dead && dv.animator) {
-      const clip = stunned ? 'No' : dv.moving > 0.02 ? 'Walking' : 'Idle'
+      const clip = stunned ? 'No' : dv.moving > 0.06 ? 'Running' : dv.moving > 0.012 ? 'Walking' : 'Idle'
       if (clip !== dv.clip) {
         // Las animaciones de una sola vez (pulgar, salto, festejo) no se cortan por caminar.
         dv.clip = clip
@@ -1398,6 +1539,44 @@ export class ZombieGame implements ClientGame {
     }
     dv.animator?.update(dt)
     dv.stunned = stunned
+    this.holdGun(dv)
+  }
+
+  /** Cambia el modelo de arma en las manos (el caño de color de cada arma queda en la punta). */
+  private swapGun(dv: DefView, wi: number): void {
+    dv.weapon = wi
+    const w = WEAPONS[wi] ?? WEAPONS[0]
+    void gunModel(w.id).then((g) => {
+      if (!g || this.disposed || dv.weapon !== wi) return
+      if (dv.gunModel) dv.gun.remove(dv.gunModel)
+      dv.gunModel = g
+      dv.gunKind = w.id
+      dv.gun.add(g)
+      // El arma de verdad reemplaza la simple; la punta de color marca el arma elegida.
+      for (const c of dv.gun.children) if (c !== g && c !== dv.gunTip) c.visible = false
+      const len = (g.userData.len as number) ?? 0.016
+      dv.gunTip.position.set(0, 0.0008, len * 0.55)
+      dv.gunTip.scale.set(0.0012, 0.0016, 0.0012)
+    })
+  }
+
+  /** Las manos van al arma: la derecha a la empuñadura y la izquierda adelante. */
+  private holdGun(dv: DefView): void {
+    const arms = dv.arms
+    const clip = dv.animator?.currentName ?? ''
+    if (!arms || dv.dead || clip === 'No' || clip === 'Clapping' || clip === 'Dance' || clip === 'Death' || clip === 'Yes' || clip === 'ThumbsUp') {
+      dv.gun.visible = !dv.dead
+      return
+    }
+    dv.gun.visible = true
+    dv.group.updateMatrixWorld(true)
+    const len = (dv.gunModel?.userData.len as number) ?? 0.016
+    // La muñeca va un poco por encima y detrás de la empuñadura: así la mano la envuelve.
+    const grip = dv.gun.localToWorld(new Vector3(0, 0.0012, -len * 0.38))
+    const fore = dv.gun.localToWorld(new Vector3(0, 0.0006, len * (len < 0.012 ? -0.12 : 0.22)))
+    const side = dv.side
+    reach(arms.r, grip, dv.group.localToWorld(new Vector3(side * 0.03, 0.01, -0.01)))
+    reach(arms.l, fore, dv.group.localToWorld(new Vector3(-side * 0.03, 0.01, -0.005)))
   }
 
   dispose(): void {

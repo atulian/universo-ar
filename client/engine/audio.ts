@@ -53,6 +53,7 @@ export type Sfx =
   | 'deny'
   | 'mutate'
   | 'ricochet'
+  | 'fuse'
 
 type Pos = { x: number; y: number; z: number }
 
@@ -342,6 +343,11 @@ class AudioEngine {
         this.tone(d, 'sawtooth', 55, 110, 0.9, 0.3, 0, 0.1)
         this.tone(d, 'sine', 440, 110, 0.8, 0.2)
         this.noiseBurst(d, 0.8, 0.3, 900, 80, 3)
+        break
+      case 'fuse':
+        // Silbido de gas antes de que estalle la garrafa.
+        this.noiseBurst(d, 0.16, 0.35, 6000, 2500, 0.5)
+        this.tone(d, 'square', 1400, 2400, 0.14, 0.05)
         break
       case 'pulse':
         this.tone(d, 'sine', 80, 50, 0.5, 0.35)
