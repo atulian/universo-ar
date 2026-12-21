@@ -75,10 +75,10 @@ export const GAMES: GameInfo[] = [
       { id: 'coop', name: 'Cooperativo', description: 'Sobrevivan juntos a las oleadas.', duration: 0 },
       { id: 'versus', name: 'Competitivo', description: 'Misma horda, puntajes separados.', duration: 0 },
     ],
-    status: 'coming-soon',
+    status: 'available',
     phase: 2,
     palette: ['#b6ff3b', '#ff3b3b', '#120a06'],
-    features: ['Cooperativo 2 jugadores', 'Jefes y oleadas', '9 armas'],
+    features: ['Cooperativo 2 jugadores', 'Jefes y oleadas', '8 armas y ataque especial'],
   },
   {
     id: 'wall-climbers',

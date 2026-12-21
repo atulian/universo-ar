@@ -22,6 +22,37 @@ export type Sfx =
   | 'robot'
   | 'lock'
   | 'error'
+  // Zombie Table Defense
+  | 'pistol'
+  | 'shotgun'
+  | 'rifle'
+  | 'launch'
+  | 'blast'
+  | 'bigblast'
+  | 'flame'
+  | 'zap'
+  | 'freeze'
+  | 'mine'
+  | 'groan'
+  | 'screech'
+  | 'splat'
+  | 'infect'
+  | 'pulse'
+  | 'roar'
+  | 'slam'
+  | 'wave'
+  | 'clear'
+  | 'unlock'
+  | 'pickup'
+  | 'special'
+  | 'combo'
+  | 'grabbed'
+  | 'defeat'
+  | 'victory'
+  | 'barricade'
+  | 'deny'
+  | 'mutate'
+  | 'ricochet'
 
 type Pos = { x: number; y: number; z: number }
 
@@ -156,9 +187,20 @@ class AudioEngine {
     src.stop(t + dur + 0.02)
   }
 
+  private lastPlayed = new Map<Sfx, { t: number; n: number }>()
+
   play(name: Sfx, pos?: Pos): void {
+    if (!this.ctx) return
+    // Tope de repeticiones del mismo sonido en una ventana corta (ráfagas, varios jugadores).
+    const now = this.ctx.currentTime
+    const lp = this.lastPlayed.get(name)
+    if (lp && now - lp.t < 0.045) {
+      if (lp.n >= 2) return
+      lp.n++
+    } else this.lastPlayed.set(name, { t: now, n: 1 })
     const d = this.out(pos)
-    if (!d || !this.ctx) return
+    if (!d) return
+    const vary = 0.92 + Math.random() * 0.16
     switch (name) {
       case 'tap':
         this.tone(d, 'sine', 900, 600, 0.06, 0.18)
@@ -235,6 +277,136 @@ class AudioEngine {
         break
       case 'error':
         this.tone(d, 'square', 220, 180, 0.2, 0.12)
+        break
+      // ── Armas ──
+      case 'pistol':
+        this.noiseBurst(d, 0.09, 0.5, 7000 * vary, 900, 1.2)
+        this.tone(d, 'square', 520 * vary, 120, 0.08, 0.18)
+        break
+      case 'shotgun':
+        this.noiseBurst(d, 0.28, 0.75, 4200 * vary, 200, 0.7)
+        this.tone(d, 'sine', 160, 45, 0.25, 0.55)
+        this.noiseBurst(d, 0.05, 0.25, 3000, 800, 1, 0.22)
+        break
+      case 'rifle':
+        this.noiseBurst(d, 0.06, 0.38, 9000 * vary, 1600, 1.4)
+        this.tone(d, 'square', 900 * vary, 260, 0.05, 0.1)
+        break
+      case 'launch':
+        this.tone(d, 'sine', 180, 90, 0.16, 0.4)
+        this.noiseBurst(d, 0.12, 0.2, 1600, 300)
+        break
+      case 'blast':
+        this.noiseBurst(d, 0.7, 0.85, 3200 * vary, 70, 0.6)
+        this.tone(d, 'sine', 110 * vary, 30, 0.55, 0.75)
+        break
+      case 'bigblast':
+        this.noiseBurst(d, 1.4, 0.95, 2200, 40, 0.5)
+        this.tone(d, 'sine', 90, 22, 1.2, 0.9)
+        this.tone(d, 'triangle', 60, 20, 1.4, 0.5, 0.05)
+        this.noiseBurst(d, 0.5, 0.3, 6000, 600, 0.8, 0.12)
+        break
+      case 'flame':
+        this.noiseBurst(d, 0.16, 0.22, 1800 * vary, 600, 0.4)
+        break
+      case 'zap':
+        for (let i = 0; i < 5; i++) this.tone(d, 'sawtooth', 1800 + Math.random() * 1600, 300 + Math.random() * 400, 0.05, 0.12, i * 0.025)
+        this.noiseBurst(d, 0.18, 0.25, 9000, 2000, 2)
+        break
+      case 'freeze':
+        this.tone(d, 'sine', 2400 * vary, 900, 0.22, 0.14)
+        this.tone(d, 'triangle', 3600, 1800, 0.18, 0.08, 0.04)
+        this.noiseBurst(d, 0.12, 0.12, 10000, 4000, 3)
+        break
+      case 'mine':
+        this.tone(d, 'square', 1200, 1200, 0.05, 0.1)
+        this.tone(d, 'square', 1600, 1600, 0.05, 0.1, 0.09)
+        break
+      // ── Zombies ──
+      case 'groan': {
+        const f = 70 + Math.random() * 50
+        this.tone(d, 'sawtooth', f, f * 0.75, 0.7, 0.14, 0, 0.15)
+        this.tone(d, 'sawtooth', f * 1.5, f * 1.1, 0.6, 0.06, 0.05, 0.2)
+        this.noiseBurst(d, 0.6, 0.08, 700, 200, 2)
+        break
+      }
+      case 'screech':
+        this.tone(d, 'sawtooth', 900 * vary, 400, 0.35, 0.1, 0, 0.03)
+        this.noiseBurst(d, 0.3, 0.12, 4000, 1200, 3)
+        break
+      case 'splat':
+        this.noiseBurst(d, 0.16, 0.45, 1400 * vary, 120, 1.2)
+        this.tone(d, 'sine', 220 * vary, 60, 0.14, 0.3)
+        break
+      case 'infect':
+        this.tone(d, 'sawtooth', 55, 110, 0.9, 0.3, 0, 0.1)
+        this.tone(d, 'sine', 440, 110, 0.8, 0.2)
+        this.noiseBurst(d, 0.8, 0.3, 900, 80, 3)
+        break
+      case 'pulse':
+        this.tone(d, 'sine', 80, 50, 0.5, 0.35)
+        this.tone(d, 'sine', 160, 90, 0.4, 0.1, 0.05)
+        break
+      case 'roar':
+        this.tone(d, 'sawtooth', 65, 40, 1.4, 0.4, 0, 0.12)
+        this.tone(d, 'sawtooth', 98, 55, 1.3, 0.25, 0.05, 0.12)
+        this.noiseBurst(d, 1.3, 0.45, 1200, 90, 2)
+        break
+      case 'slam':
+        this.noiseBurst(d, 0.6, 0.9, 900, 40, 0.5)
+        this.tone(d, 'sine', 70, 25, 0.6, 0.9)
+        break
+      // ── Partida ──
+      case 'wave':
+        this.tone(d, 'sawtooth', 110, 110, 0.9, 0.18, 0, 0.2)
+        this.tone(d, 'sawtooth', 164, 164, 0.9, 0.12, 0.12, 0.2)
+        this.tone(d, 'square', 220, 220, 0.5, 0.08, 0.3)
+        break
+      case 'clear':
+        ;[392, 523, 659, 784].forEach((f, i) => this.tone(d, 'triangle', f, f, 0.22, 0.17, i * 0.09))
+        break
+      case 'unlock':
+        ;[660, 880, 1320].forEach((f, i) => this.tone(d, 'square', f, f, 0.12, 0.1, i * 0.07))
+        this.tone(d, 'sine', 1760, 2640, 0.3, 0.1, 0.2)
+        break
+      case 'pickup':
+        this.tone(d, 'triangle', 700, 1400, 0.18, 0.22)
+        this.tone(d, 'triangle', 1050, 2100, 0.18, 0.14, 0.08)
+        break
+      case 'special':
+        this.tone(d, 'sawtooth', 200, 1600, 0.5, 0.18)
+        this.noiseBurst(d, 0.9, 0.6, 3000, 60, 0.5, 0.45)
+        this.tone(d, 'sine', 100, 25, 0.8, 0.8, 0.45)
+        break
+      case 'combo':
+        ;[523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(d, 'square', f, f, 0.16, 0.1, i * 0.05))
+        this.noiseBurst(d, 1.2, 0.5, 4000, 80, 0.5, 0.2)
+        break
+      case 'grabbed':
+        this.tone(d, 'square', 200, 140, 0.25, 0.16)
+        this.noiseBurst(d, 0.2, 0.3, 2000, 300, 1.5)
+        break
+      case 'defeat':
+        ;[392, 370, 311, 233].forEach((f, i) => this.tone(d, 'sawtooth', f, f * 0.98, 0.5, 0.14, i * 0.32, 0.05))
+        this.tone(d, 'sine', 60, 30, 2, 0.5, 0.9)
+        break
+      case 'victory':
+        ;[523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(d, 'triangle', f, f, 0.26, 0.18, i * 0.12))
+        break
+      case 'barricade':
+        this.noiseBurst(d, 0.45, 0.6, 1600, 100, 0.8)
+        for (let i = 0; i < 4; i++) this.tone(d, 'triangle', 300 + Math.random() * 300, 100, 0.1, 0.12, 0.05 + i * 0.06)
+        break
+      case 'deny':
+        this.tone(d, 'square', 300, 300, 0.07, 0.1)
+        this.tone(d, 'square', 220, 220, 0.1, 0.1, 0.08)
+        break
+      case 'mutate':
+        this.tone(d, 'sawtooth', 120, 600, 0.6, 0.2, 0, 0.05)
+        this.noiseBurst(d, 0.5, 0.3, 2500, 300, 4)
+        break
+      case 'ricochet':
+        this.tone(d, 'sine', 3200 * vary, 1400, 0.12, 0.06)
         break
     }
   }

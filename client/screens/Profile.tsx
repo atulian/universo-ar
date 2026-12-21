@@ -91,8 +91,12 @@ export function Profile(): ReactElement {
             <span>Precisión</span>
           </div>
           <div className="stat">
-            <b>{stats.orbsGold}</b>
-            <span>Orbes dorados</span>
+            <b>{stats.bestWave}</b>
+            <span>Mejor oleada zombie</span>
+          </div>
+          <div className="stat">
+            <b>{stats.kills}</b>
+            <span>Zombies eliminados</span>
           </div>
           <div className="stat">
             <b>{stats.roomsCreated}</b>

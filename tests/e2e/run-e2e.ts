@@ -144,7 +144,7 @@ async function main(): Promise<void> {
     // ── Crear sala (Ana) ──
     await A.goto(base, { waitUntil: 'networkidle' })
     await shot(A, '01-inicio')
-    await A.getByRole('button', { name: 'Jugar', exact: true }).click()
+    await A.getByRole('button', { name: /Laboratorio AR/ }).first().click()
     await A.getByPlaceholder('Cómo te ven los demás').fill('Ana')
     await shot(A, '02-crear-sala')
     await A.getByRole('button', { name: 'Crear sala' }).click()

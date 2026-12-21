@@ -30,6 +30,10 @@ export interface Stats {
   orbsGold: number
   bestOrbs: number
   playMs: number
+  /** Zombie Table Defense: mejor oleada alcanzada, bajas totales y partidas ganadas. */
+  bestWave: number
+  kills: number
+  zombieWins: number
 }
 
 export interface Toast {
@@ -93,6 +97,9 @@ const defaultStats: Stats = {
   orbsGold: 0,
   bestOrbs: 0,
   playMs: 0,
+  bestWave: 0,
+  kills: 0,
+  zombieWins: 0,
 }
 
 const storedProfile = load(LS.profile, defaultProfile)

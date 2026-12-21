@@ -169,6 +169,7 @@ export function GameScreen(): ReactElement | null {
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const gamePointer = useRef<number | null>(null)
   const pinch = useRef(0)
+  const mid = useRef<{ x: number; y: number } | null>(null)
 
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     audio.unlock()
@@ -177,6 +178,14 @@ export function GameScreen(): ReactElement | null {
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()]
       pinch.current = Math.hypot(a.x - b.x, a.y - b.y)
+      mid.current = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      // Sin cámara, dos dedos manejan la vista: el primero deja de actuar en el juego.
+      if (hud.view === 'virtual' && game && gamePointer.current !== null) {
+        const g = pointers.current.get(gamePointer.current)
+        game.onPointer({ kind: 'cancel', x: g?.x ?? e.clientX, y: g?.y ?? e.clientY, id: gamePointer.current })
+        gamePointer.current = null
+      }
+      return
     }
     if (phase === 'calibrating' && cornerApi.current?.tap(e.clientX, e.clientY)) return
     if (phase === 'playing' && game && gamePointer.current === null) {
@@ -202,6 +211,13 @@ export function GameScreen(): ReactElement | null {
       const d = Math.hypot(a.x - b.x, a.y - b.y)
       if (pinch.current > 0) session.engine.zoomBy(pinch.current / d)
       pinch.current = d
+      // Arrastrar con dos dedos gira la vista alrededor de la mesa.
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      if (mid.current) {
+        session.engine.setAutoRotate(0)
+        session.engine.orbitBy(-(m.x - mid.current.x) * 0.008, (m.y - mid.current.y) * 0.006)
+      }
+      mid.current = m
     } else {
       session.engine.setAutoRotate(0)
       session.engine.orbitBy(-(e.clientX - prev.x) * 0.008, (e.clientY - prev.y) * 0.006)
@@ -210,7 +226,10 @@ export function GameScreen(): ReactElement | null {
 
   const onUp = (e: RPointerEvent<HTMLDivElement>) => {
     pointers.current.delete(e.pointerId)
-    if (pointers.current.size < 2) pinch.current = 0
+    if (pointers.current.size < 2) {
+      pinch.current = 0
+      mid.current = null
+    }
     if (game && gamePointer.current === e.pointerId) {
       game.onPointer({ kind: e.type === 'pointercancel' ? 'cancel' : 'up', x: e.clientX, y: e.clientY, id: e.pointerId })
       gamePointer.current = null

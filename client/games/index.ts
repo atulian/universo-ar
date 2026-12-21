@@ -6,6 +6,8 @@ import type { RoomState } from '../../shared/types'
 import type { ClientGame, GameContext } from './types'
 import { LabGame } from './lab/LabGame'
 import { LabHud } from './lab/LabHud'
+import { ZombieGame } from './zombies/ZombieGame'
+import { ZombieHud } from './zombies/ZombieHud'
 
 export interface HudProps {
   game: ClientGame
@@ -22,6 +24,7 @@ export interface ClientGameDef {
 
 const REGISTRY: Record<string, ClientGameDef> = {
   lab: { id: 'lab', create: (ctx) => new LabGame(ctx), Hud: LabHud },
+  'zombie-table-defense': { id: 'zombie-table-defense', create: (ctx) => new ZombieGame(ctx), Hud: ZombieHud },
 }
 
 export function getClientGame(id: string): ClientGameDef | null {

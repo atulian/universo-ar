@@ -62,6 +62,8 @@ export interface BurstOptions {
   grow?: number
   /** Radio de la zona de nacimiento. */
   radius?: number
+  /** Opacidad máxima (humo liviano < 1). */
+  opacity?: number
 }
 
 export class ParticleLayer {
@@ -77,6 +79,7 @@ export class ParticleLayer {
   private grav: Float32Array
   private drag: Float32Array
   private grow: Float32Array
+  private peak: Float32Array
   private next = 0
   private alive = 0
   scale = 1
@@ -98,6 +101,7 @@ export class ParticleLayer {
     this.grav = new Float32Array(capacity * 3)
     this.drag = new Float32Array(capacity)
     this.grow = new Float32Array(capacity)
+    this.peak = new Float32Array(capacity)
     geo.setAttribute('position', new BufferAttribute(this.pos, 3))
     geo.setAttribute('tint', new BufferAttribute(this.col, 3))
     geo.setAttribute('size', new BufferAttribute(this.size, 1))
@@ -172,6 +176,7 @@ export class ParticleLayer {
       this.grav[i * 3 + 2] = o.gravity?.z ?? 0
       this.drag[i] = o.drag ?? 1.5
       this.grow[i] = o.grow ?? -0.6
+      this.peak[i] = o.opacity ?? 1
     }
   }
 
@@ -198,7 +203,7 @@ export class ParticleLayer {
       const age = 1 - k
       this.size[i] = this.baseSize[i] * Math.max(0.05, 1 + this.grow[i] * age)
       // Aparición rápida y desvanecimiento suave.
-      this.alpha[i] = Math.min(1, age * 12) * k
+      this.alpha[i] = Math.min(1, age * 12) * k * this.peak[i]
     }
     this.alive = alive
     const g = this.points.geometry

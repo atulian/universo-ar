@@ -107,12 +107,25 @@ function onResults(room: NonNullable<ReturnType<typeof getState>['room']>): void
   const res = room.lastResult
   if (!res) return
   const me = res.lines.find((l) => l.playerId === getState().playerId)
+  const shots = me?.stats.disparos ?? 0
+  if (res.gameId === 'zombie-table-defense') {
+    updateStats((s) => ({
+      gamesPlayed: s.gamesPlayed + 1,
+      shots: s.shots + shots,
+      hits: s.hits + Math.round((shots * (me?.stats.precision ?? 0)) / 100),
+      kills: s.kills + (me?.stats.bajas ?? 0),
+      bestWave: Math.max(s.bestWave, me?.stats.oleada ?? 0),
+      zombieWins: s.zombieWins + (res.outcome === 'victory' ? 1 : 0),
+      playMs: s.playMs + res.durationMs,
+    }))
+    return
+  }
   updateStats((s) => ({
     gamesPlayed: s.gamesPlayed + 1,
-    shots: s.shots + (me?.stats.disparos ?? 0),
+    shots: s.shots + shots,
     hits: s.hits + (me?.stats.aciertos ?? 0),
     orbsGold: s.orbsGold + (me?.stats.dorados ?? 0),
-    bestOrbs: Math.max(s.bestOrbs, me?.score ?? 0),
+    bestOrbs: res.modeId === 'orbs' ? Math.max(s.bestOrbs, me?.score ?? 0) : s.bestOrbs,
     playMs: s.playMs + res.durationMs,
   }))
 }

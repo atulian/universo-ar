@@ -1650,3 +1650,471 @@ input[type='range'] {
   padding: 4px 0 4px 12px;
   max-width: 60ch;
 }
+
+/* ───────────── Zombie Table Defense ─────────────
+   Mismos tokens de la plataforma; el violeta es la infección y el rojo, el peligro. */
+
+.zt-status {
+  --inf: #b05cff;
+  --occ: #ff6a3d;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(232px, 58vw);
+  padding: 9px 12px 8px;
+  pointer-events: none;
+}
+
+.zt-status__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zt-wave {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--paper-dim);
+}
+
+.zt-wave b {
+  font-family: var(--font-display);
+  font-size: var(--t-l);
+  color: var(--paper);
+  margin-left: 4px;
+}
+
+.zt-wave__of {
+  font-family: var(--font-display);
+  color: var(--graphite);
+}
+
+.zt-score {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--t-m);
+  color: var(--signal);
+  font-variant-numeric: tabular-nums;
+}
+
+.zt-meter__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  color: var(--paper-dim);
+}
+
+.zt-meter__row b {
+  font-variant-numeric: tabular-nums;
+  color: var(--paper);
+}
+
+.zt-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(238, 240, 255, 0.12);
+  overflow: hidden;
+}
+
+.zt-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 260ms ease-out;
+}
+
+.zt-meter--inf .zt-bar i {
+  background: linear-gradient(90deg, #6a2bc2, var(--inf));
+}
+
+.zt-meter--occ .zt-bar i {
+  background: linear-gradient(90deg, #d9531e, var(--occ));
+}
+
+.zt-meter.is-hot .zt-meter__row b {
+  color: var(--stop);
+}
+
+.zt-boss__name {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  color: #ff7a7a;
+}
+
+.zt-boss__name span {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  color: var(--paper-dim);
+}
+
+.zt-bar--boss {
+  height: 8px;
+}
+
+.zt-bar--boss i {
+  background: linear-gradient(90deg, #b3121f, #ff4d4d);
+}
+
+.zt-status__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.6875rem;
+  color: var(--graphite);
+}
+
+.zt-mates {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.zt-mate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--paper-dim);
+}
+
+.zt-mate i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* Avisos centrales */
+.zt-banner {
+  position: absolute;
+  top: 26%;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: 88vw;
+  padding: 10px 22px 12px;
+  border-radius: var(--r-l);
+  background: rgba(10, 10, 30, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  text-align: center;
+  --tone: var(--signal);
+  border-bottom: 3px solid var(--tone);
+}
+
+.zt-banner strong {
+  font-family: var(--font-display);
+  font-size: var(--t-2xl);
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--tone);
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.zt-banner span {
+  font-size: var(--t-s);
+  color: var(--paper);
+}
+
+.zt-banner--boss,
+.zt-banner--danger,
+.zt-banner--lose {
+  --tone: #ff4d5e;
+}
+
+.zt-banner--clear,
+.zt-banner--win {
+  --tone: var(--go);
+}
+
+.zt-banner--unlock {
+  --tone: #43f0ff;
+}
+
+.zt-banner--boss strong {
+  font-size: var(--t-3xl);
+  letter-spacing: 0.02em;
+}
+
+.zt-banner--win strong,
+.zt-banner--lose strong {
+  font-size: var(--t-3xl);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zt-banner {
+    animation: zt-banner var(--ms, 2400ms) ease-out both;
+  }
+  .zt-banner--boss strong {
+    animation: zt-shudder 380ms ease-in-out 3;
+  }
+  .zt-weapon.is-new {
+    animation: zt-glow 900ms ease-in-out infinite;
+  }
+  .zt-special.is-ready {
+    animation: zt-glow 1200ms ease-in-out infinite;
+  }
+  .zt-stun {
+    animation: zt-blink 500ms ease-in-out infinite alternate;
+  }
+  .zt-meter--inf b {
+    animation: zt-bump 420ms ease-out;
+  }
+}
+
+@keyframes zt-banner {
+  0% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+  8% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes zt-shudder {
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes zt-glow {
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--wc, var(--signal)) 55%, transparent);
+  }
+}
+
+@keyframes zt-blink {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes zt-bump {
+  0% {
+    transform: scale(1.35);
+    color: #d9a3ff;
+  }
+}
+
+.zt-meter__row b {
+  display: inline-block;
+}
+
+.zt-stun {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 40, 50, 0.42) 100%);
+}
+
+.zt-aim {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px rgba(255, 210, 63, 0.55);
+}
+
+/* Arsenal */
+.zt-arsenal {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.zt-weapons {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.zt-weapons::-webkit-scrollbar {
+  display: none;
+}
+
+.zt-weapon {
+  --wc: var(--signal);
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 56px;
+  min-height: 56px;
+  padding: 5px 2px 4px;
+  border: 1.5px solid transparent;
+  border-radius: 11px;
+  background: rgba(238, 240, 255, 0.05);
+  color: var(--paper-dim);
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.zt-weapon.is-on {
+  border-color: var(--wc);
+  background: color-mix(in srgb, var(--wc) 16%, transparent);
+  color: var(--paper);
+}
+
+.zt-weapon.is-on svg {
+  color: var(--wc);
+}
+
+.zt-weapon.is-empty {
+  opacity: 0.5;
+}
+
+.zt-weapon:focus-visible,
+.zt-special:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.zt-weapon__name {
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.zt-cd {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: conic-gradient(rgba(5, 6, 20, 0.55) var(--cd, 0deg), transparent 0);
+}
+
+.zt-pips {
+  display: flex;
+  gap: 3px;
+  margin-top: 1px;
+}
+
+.zt-pips i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(238, 240, 255, 0.2);
+}
+
+.zt-pips i.on {
+  background: var(--wc);
+}
+
+.zt-fuel {
+  width: 34px;
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 2px;
+  background: rgba(238, 240, 255, 0.15);
+  overflow: hidden;
+}
+
+.zt-fuel i {
+  display: block;
+  height: 100%;
+  background: var(--wc);
+}
+
+.zt-buffs {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 6px;
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+
+.zt-special {
+  --sp: 0deg;
+  --wc: var(--signal);
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 68px;
+  height: 68px;
+  border: none;
+  border-radius: 50%;
+  color: var(--paper-dim);
+  font: inherit;
+  font-size: 0.625rem;
+  font-weight: 700;
+  cursor: pointer;
+  background:
+    radial-gradient(circle, rgba(16, 17, 46, 0.92) 60%, transparent 61%),
+    conic-gradient(var(--signal) var(--sp), rgba(238, 240, 255, 0.14) 0);
+  touch-action: manipulation;
+}
+
+.zt-special.is-ready {
+  color: var(--signal);
+}
+
+.zt-special.is-aiming {
+  background:
+    radial-gradient(circle, rgba(201, 154, 0, 0.95) 60%, transparent 61%),
+    conic-gradient(var(--signal) 360deg, transparent 0);
+  color: var(--ink);
+}
+
+.zt-hint {
+  align-self: center;
+  max-width: min(100%, 420px);
+  text-align: center;
+  font-size: var(--t-xs);
+  pointer-events: none;
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .zt-arsenal {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .zt-weapons {
+    display: grid;
+    grid-template-columns: repeat(2, 52px);
+    overflow: visible;
+  }
+  .zt-weapon {
+    width: 52px;
+    min-height: 48px;
+  }
+  .zt-banner {
+    top: 14%;
+  }
+  .zt-banner strong {
+    font-size: var(--t-xl);
+  }
+}

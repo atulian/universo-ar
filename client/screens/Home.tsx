@@ -19,7 +19,7 @@ export function Home(): ReactElement {
   const [play, setPlay] = useState<string | null>(null)
   const [info, setInfo] = useState<GameInfo | null>(null)
 
-  const openPlay = (gameId = 'lab') => {
+  const openPlay = (gameId = 'zombie-table-defense') => {
     audio.unlock()
     audio.play('tap')
     setPlay(gameId)

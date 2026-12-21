@@ -14,7 +14,13 @@ const STAT_LABEL: Record<string, string> = {
   aciertos: 'Aciertos',
   dorados: 'Dorados',
   precision: 'Precisión',
+  bajas: 'Bajas',
+  combos: 'Combos',
+  jefes: 'Jefes',
 }
+
+/** Datos que se muestran por jugador (el resto queda para las estadísticas del perfil). */
+const HIDDEN_STATS = new Set(['oleada'])
 
 export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
   const playerId = useStore((s) => s.playerId)
@@ -24,24 +30,34 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
   const mode = gameInfo ? getMode(gameInfo, room.modeId) : null
   const lines = res ? [...res.lines].sort((a, b) => b.score - a.score) : []
   const timed = (mode?.duration ?? 0) > 0
-  const winner = timed && lines.length > 1 && lines[0].score > (lines[1]?.score ?? -1) ? lines[0] : null
-  const title = !res
-    ? 'Fin de la partida'
-    : winner
-      ? winner.playerId === playerId
-        ? '¡Ganaste!'
-        : `Ganó ${room.players.find((p) => p.id === winner.playerId)?.name ?? 'otro jugador'}`
-      : timed
-        ? lines.length > 1
-          ? 'Empate'
-          : `${lines[0]?.score ?? 0} puntos`
-        : 'Fin de la exploración'
+  const versus = room.modeId === 'versus'
+  const survival = res?.outcome === 'victory' || res?.outcome === 'defeat'
+  const ranked = timed || versus
+  const winner = ranked && lines.length > 1 && lines[0].score > (lines[1]?.score ?? -1) ? lines[0] : null
+  const wave = lines[0]?.stats.oleada ?? 0
+  const winnerName = winner ? (winner.playerId === playerId ? 'vos' : (room.players.find((p) => p.id === winner.playerId)?.name ?? 'otro jugador')) : ''
+  let title: string
+  let sub = ''
+  if (!res) title = 'Fin de la partida'
+  else if (survival) {
+    title = res.outcome === 'victory' ? '¡Sobrevivieron!' : 'La ciudad cayó'
+    sub =
+      res.outcome === 'victory'
+        ? `Aguantaron las ${wave} oleadas.`
+        : `Llegaron a la oleada ${wave}. ${wave >= 5 ? 'Muy cerca.' : 'La próxima sale mejor.'}`
+    if (winner) sub += ` Más puntos: ${winnerName}.`
+    else if (!versus && lines.length > 0) sub += ` Equipo: ${res.teamScore.toLocaleString('es-AR')} puntos.`
+  } else if (winner) title = winner.playerId === playerId ? '¡Ganaste!' : `Ganó ${winnerName}`
+  else if (timed) title = lines.length > 1 ? 'Empate' : `${lines[0]?.score ?? 0} puntos`
+  else title = 'Fin de la exploración'
+  const showScore = timed || survival
   return (
     <div className="glass results" role="dialog" aria-label="Resultados">
       <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
         {gameInfo?.name}, ronda {room.round}
       </p>
       <h2 className="results__title">{title}</h2>
+      {sub && <p style={{ color: 'var(--paper-dim)', marginTop: -6, fontSize: 'var(--t-s)' }}>{sub}</p>}
       <ul className="players">
         {lines.map((l, i) => {
           const p = room.players.find((x) => x.id === l.playerId)
@@ -55,11 +71,12 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
                 <span className="player__name">{l.playerId === playerId ? `${l.name} (vos)` : l.name}</span>
                 <span className="player__meta">
                   {Object.entries(l.stats)
+                    .filter(([k]) => !HIDDEN_STATS.has(k))
                     .map(([k, v]) => `${STAT_LABEL[k] ?? k} ${k === 'precision' ? `${v} %` : v}`)
                     .join(', ')}
                 </span>
               </div>
-              {timed && <b className="records__score">{l.score}</b>}
+              {showScore && <b className="records__score">{l.score}</b>}
             </li>
           )
         })}
