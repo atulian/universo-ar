@@ -4,3 +4,4 @@ data
 test-results
 *.local
 dist-pagina
+dist-estatico

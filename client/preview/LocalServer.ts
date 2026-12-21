@@ -1,20 +1,36 @@
-// Vista previa en una sola página: el servidor de salas corre dentro del navegador.
-// Sirve para mirar la plataforma y jugar solo con la vista 3D donde no hay un servidor
-// publicado (por ejemplo, una página de Claude). No conecta varios teléfonos entre sí.
+// Servidor de salas dentro del navegador. Lo usan la vista previa de una sola página (jugar
+// solo) y la versión publicada sin Node (GitHub Pages, Vercel), donde el teléfono que crea la
+// sala hace de servidor y los demás se conectan a él por WebRTC (ver net/p2p.ts).
 
 import type { RecordEntry } from '../../shared/types'
 import type { RecordStore } from '../../server/records'
 import { RoomManager } from '../../server/RoomManager'
 import { Session } from '../../server/Session'
 
+const RECORDS_KEY = 'uar.records'
+
+/** Récords de este teléfono: quedan guardados en el navegador entre visitas. */
 class MemoryRecords implements RecordStore {
   private data: Record<string, RecordEntry[]> = {}
+  constructor() {
+    try {
+      const raw = localStorage.getItem(RECORDS_KEY)
+      if (raw) this.data = JSON.parse(raw) ?? {}
+    } catch {
+      this.data = {}
+    }
+  }
   add(entry: RecordEntry): void {
     const key = `${entry.gameId}:${entry.modeId}`
     const list = (this.data[key] ??= [])
     list.push(entry)
     list.sort((a, b) => b.score - a.score || a.date - b.date)
     list.length = Math.min(list.length, 50)
+    try {
+      localStorage.setItem(RECORDS_KEY, JSON.stringify(this.data))
+    } catch {
+      // Sin almacenamiento: quedan solo en memoria.
+    }
   }
   top(gameId: string, modeId: string, limit = 10): RecordEntry[] {
     return (this.data[`${gameId}:${modeId}`] ?? []).slice(0, limit)
@@ -58,6 +74,42 @@ class ServerSide {
   }
 }
 
+/** Códigos de las salas que corren en este teléfono. */
+export function localRoomCodes(): string[] {
+  return [...rooms.rooms.keys()]
+}
+
+/** Atiende con el servidor de esta página a un jugador conectado desde otro lado. */
+function attach(server: ServerSide): void {
+  const session: Session = new Session(server as never, rooms, (playerId, s) => {
+    const prev = sessions.get(playerId)
+    if (prev && prev !== s) prev.kick()
+    sessions.set(playerId, s)
+  })
+  server.on('close', () => {
+    if (session.playerId && sessions.get(session.playerId) === session) sessions.delete(session.playerId)
+  })
+}
+
+/** Canal de texto de otro teléfono (una conexión WebRTC). */
+export interface RemoteLink {
+  send(data: string): void
+  close(): void
+  onData(fn: (data: string) => void): void
+  onClose(fn: () => void): void
+}
+
+/** Un jugador de otro teléfono entra a este servidor. */
+export function acceptRemote(link: RemoteLink): void {
+  const server = new ServerSide(
+    (data) => link.send(data),
+    () => link.close(),
+  )
+  attach(server)
+  link.onData((data) => server.emit('message', data, false))
+  link.onClose(() => server.close())
+}
+
 /** Lado "cliente": imita la API de WebSocket del navegador que usa NetClient. */
 export class LocalSocket {
   readyState = 0
@@ -74,14 +126,7 @@ export class LocalSocket {
       },
       () => this.close(),
     )
-    const session: Session = new Session(this.server as never, rooms, (playerId, s) => {
-      const prev = sessions.get(playerId)
-      if (prev && prev !== s) prev.kick()
-      sessions.set(playerId, s)
-    })
-    this.server.on('close', () => {
-      if (session.playerId && sessions.get(session.playerId) === session) sessions.delete(session.playerId)
-    })
+    attach(this.server)
     setTimeout(() => {
       this.readyState = 1
       this.onopen?.()

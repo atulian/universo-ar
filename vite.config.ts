@@ -20,16 +20,23 @@ const inlineRobot: Plugin = {
       : null,
 }
 
-// `npm run build:pagina` arma una vista previa de una sola página (sin servidor: las salas
-// corren dentro del navegador). Sirve para publicarla donde no hay Node, sin cámara ni multijugador.
+// Sin Node, las salas corren dentro del navegador:
+// - `npm run build:pagina`: vista previa de una sola página para jugar solo (sin cámara).
+// - `npm run build:estatico`: la versión completa para GitHub Pages o Vercel. El teléfono que
+//   crea la sala hace de servidor y los demás se conectan a él por WebRTC (client/net/p2p.ts).
 export default defineConfig(({ mode }) => ({
   root: 'client',
   publicDir: '../public',
-  base: mode === 'pagina' ? './' : '/',
-  define: { __LOCAL_SERVER__: JSON.stringify(mode === 'pagina') },
+  base: mode === 'pagina' || mode === 'estatico' ? './' : '/',
+  define: {
+    __LOCAL_SERVER__: JSON.stringify(mode === 'pagina' || mode === 'estatico'),
+    __P2P__: JSON.stringify(mode === 'estatico'),
+    // Solo la vista previa de Claude necesita el robot dentro del código (no sirve archivos .glb).
+    __INLINE_ROBOT__: JSON.stringify(mode === 'pagina'),
+  },
   resolve: {
     alias:
-      mode === 'pagina'
+      mode === 'pagina' || mode === 'estatico'
         ? [
             { find: /^\.\/identity$/, replacement: here('./client/preview/identity.ts') },
             { find: 'node:crypto', replacement: here('./client/preview/node-crypto.ts') },
@@ -46,7 +53,7 @@ export default defineConfig(({ mode }) => ({
   },
   worker: { format: 'es' },
   build: {
-    outDir: mode === 'pagina' ? '../dist-pagina' : '../dist/client',
+    outDir: mode === 'estatico' ? '../dist-estatico' : mode === 'pagina' ? '../dist-pagina' : '../dist/client',
     emptyOutDir: true,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {

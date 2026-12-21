@@ -88,6 +88,11 @@ export class NetClient {
         return
       }
       if (msg.t === 'welcome') {
+        // Cada bienvenida es un servidor (o un teléfono anfitrión) con su propio reloj:
+        // la sincronía empieza de nuevo.
+        this.bestRtt = Infinity
+        this.offset = 0
+        this.rtt = 0
         this.welcomed = true
         this.attempt = 0
         this.playerId = msg.playerId

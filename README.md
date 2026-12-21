@@ -86,6 +86,31 @@ Un solo proceso sirve la web, el WebSocket (`/ws`) y la API (`/api/health`, `/ap
 | `UAR_DATA_FILE` | Archivo de récords | `./data/records.json` |
 | `UAR_STATIC_DIR` | Carpeta de la web compilada | `dist/client` |
 
+## Publicar gratis, sin servidor propio (GitHub Pages o Vercel)
+
+`npm run build:estatico` arma una versión que no necesita Node: el teléfono que crea la sala
+corre el servidor de salas en su propia página y los demás se conectan directo a él por
+WebRTC ([`client/net/p2p.ts`](client/net/p2p.ts)). El servicio público gratuito de
+[PeerJS](https://peerjs.com) solo presenta a los teléfonos entre sí; las partidas viajan de
+teléfono a teléfono.
+
+- **GitHub Pages:** cada push a `main` publica con
+  [`.github/workflows/publicar.yml`](.github/workflows/publicar.yml). Una sola vez:
+  *Settings → Pages → Source: GitHub Actions*. En cuentas gratis el repositorio tiene que ser
+  público.
+- **Vercel:** *Add New → Project* e importar el repositorio. [`vercel.json`](vercel.json) ya
+  indica cómo compilar. Funciona con el repositorio privado.
+
+Diferencias con el servidor Node:
+
+- La sala vive en el teléfono que la creó: si ese teléfono cierra la página, la partida termina
+  para todos. Si se corta un rato, los demás se reconectan solos.
+- Lo ideal es que todos estén en el mismo Wi-Fi. Entre redes distintas (por ejemplo, datos
+  móviles) la conexión pasa por los servidores TURN públicos de PeerJS y puede fallar.
+- Los récords se guardan en cada teléfono.
+- Para pruebas se puede usar otro servidor de señalización:
+  `localStorage['uar.peer'] = '{"host":"localhost","port":9000,"path":"/","secure":false}'`.
+
 ## Publicar en internet
 
 Cualquier host de Node con HTTPS y WebSocket sirve (Render, Fly.io, Railway, un VPS con

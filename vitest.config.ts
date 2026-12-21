@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  define: { __LOCAL_SERVER__: 'false' },
+  define: { __LOCAL_SERVER__: 'false', __P2P__: 'false', __INLINE_ROBOT__: 'false' },
   test: { include: ['tests/**/*.test.ts'], environment: 'node', testTimeout: 20000 },
 })

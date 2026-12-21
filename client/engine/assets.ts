@@ -24,7 +24,7 @@ async function loadInlineRobot(): Promise<GLTF> {
 export function loadGLTF(path: string): Promise<GLTF> {
   let p = cache.get(path)
   if (!p) {
-    p = __LOCAL_SERVER__ && path === 'models/robot.glb' ? loadInlineRobot() : loader.loadAsync(assetUrl(path))
+    p = __INLINE_ROBOT__ && path === 'models/robot.glb' ? loadInlineRobot() : loader.loadAsync(assetUrl(path))
     cache.set(path, p)
     p.catch(() => cache.delete(path))
   }
