@@ -95,11 +95,11 @@ Caddy o Nginx delante). El proyecto trae:
   producción. Guarda los récords en `/data`. Tiene healthcheck sobre `/api/health`.
 - [`render.yaml`](render.yaml): blueprint de Render.
 
-**Render, con el proyecto dentro de este repositorio:** *New → Web Service*, elegir el
-repositorio, *Root Directory* `universo-ar`, *Runtime* Docker, *Health Check Path*
-`/api/health`, y agregar la variable `UAR_SECRET` con un valor largo al azar. El blueprint
-(`render.yaml`) solo se detecta en la raíz de un repositorio: sirve sin cambios si
-`universo-ar/` pasa a tener su propio repositorio.
+**Render (plan gratis):** *New → Blueprint* y elegir este repositorio. Render lee
+[`render.yaml`](render.yaml) y arma el servicio solo: Docker, plan gratis, healthcheck y
+`UAR_SECRET` al azar. También se puede crear a mano: *New → Web Service*, este repositorio,
+rama `main`, *Language* Docker, *Instance Type* Free y *Health Check Path* `/api/health`.
+El plan gratis se duerme sin visitas: la primera carga después tarda cerca de un minuto.
 
 Los récords se guardan en un archivo JSON. En hosts con disco efímero se pierden al
 reiniciar, salvo que montes un disco persistente en `/data`.

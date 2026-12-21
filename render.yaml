@@ -1,10 +1,9 @@
-# Blueprint de Render. Render lo lee solo desde la raíz de un repositorio: sirve tal cual si
-# universo-ar/ pasa a tener su propio repositorio. Mientras viva dentro de otro repo, crear el
-# servicio a mano con "Root Directory: universo-ar" (ver README, sección Publicar).
+# Blueprint de Render: New → Blueprint y elegir este repositorio.
 services:
   - type: web
     name: universo-ar
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
