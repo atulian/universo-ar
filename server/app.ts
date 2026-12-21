@@ -20,6 +20,8 @@ const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.glb': 'model/gltf-binary',
+  '.wasm': 'application/wasm',
+  '.task': 'application/octet-stream',
   '.woff2': 'font/woff2',
   '.pdf': 'application/pdf',
   '.ico': 'image/x-icon',

@@ -25,6 +25,7 @@ export function cameraSupport(): CameraError | null {
 export class CameraSource {
   readonly video: HTMLVideoElement
   private stream: MediaStream | null = null
+  facing: 'environment' | 'user' = 'environment'
 
   constructor(video?: HTMLVideoElement) {
     this.video = video ?? document.createElement('video')
@@ -45,22 +46,26 @@ export class CameraSource {
     return !!this.stream && this.stream.getVideoTracks().some((t) => t.readyState === 'live')
   }
 
-  async start(): Promise<void> {
+  /** `facing`: cámara trasera (jugar) o delantera (verse a uno mismo). */
+  async start(facing: 'environment' | 'user' = 'environment'): Promise<void> {
     const unsupported = cameraSupport()
     if (unsupported) throw unsupported
     const attempts: MediaStreamConstraints[] = [
       {
         audio: false,
         video: {
-          facingMode: { ideal: 'environment' },
+          facingMode: { ideal: facing },
           width: { ideal: 1280 },
           height: { ideal: 720 },
           frameRate: { ideal: 30, max: 60 },
         },
       },
-      { audio: false, video: { facingMode: 'environment' } },
+      { audio: false, video: { facingMode: facing } },
       { audio: false, video: true },
     ]
+    // Los teléfonos no abren dos cámaras a la vez: se suelta la anterior.
+    this.stream?.getTracks().forEach((t) => t.stop())
+    this.stream = null
     let lastErr: unknown = null
     for (const c of attempts) {
       try {
@@ -75,6 +80,7 @@ export class CameraSource {
     if (!this.stream) throw this.translate(lastErr)
     this.video.srcObject = this.stream
     await this.video.play().catch(() => undefined)
+    this.facing = facing
     if (!this.video.videoWidth) {
       await new Promise<void>((resolve) => {
         const done = () => resolve()

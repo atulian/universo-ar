@@ -110,8 +110,8 @@ export function Home(): ReactElement {
         <ol className="steps">
           <li>
             <div>
-              <b>Imprimí la hoja de calibración</b>
-              <p>Es la referencia que ven todos los teléfonos. Va apoyada en la mesa o pegada en la pared.</p>
+              <b>Para los juegos de mesa, imprimí la hoja</b>
+              <p>Es la referencia que ven todos los teléfonos. El Paintball no la necesita.</p>
               <button type="button" className="link-btn" onClick={() => go('marker')}>
                 Ver la hoja
               </button>

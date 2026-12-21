@@ -1,10 +1,13 @@
 // Perfil: nombre, avatar, color y estadísticas propias.
 
-import { useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { AVATARS, PLAYER_COLORS } from '../../shared/characters'
 import { go, saveProfile } from '../app/controller'
 import { audio } from '../engine/audio'
 import { toast, useStore } from '../state/store'
+import { unpackSplats } from '../../shared/paintball'
+import { Doll } from '../games/paintball/Doll'
+import { loadDolls } from '../games/paintball/dolls'
 import { Avatar } from '../ui/Avatar'
 import { Icon } from '../ui/icons'
 
@@ -17,6 +20,7 @@ export function Profile(): ReactElement {
   const [color, setColor] = useState(profile.color)
   const dirty = name.trim() !== profile.name || avatar !== profile.avatar || color !== profile.color
   const precision = stats.shots ? Math.round((stats.hits / stats.shots) * 100) : 0
+  const dolls = useMemo(() => loadDolls().map((d) => ({ ...d, people: d.people.map((p) => ({ ...p, list: unpackSplats(p.splats) })) })), [])
   const minutes = Math.round(stats.playMs / 60000)
 
   const save = () => {
@@ -109,6 +113,34 @@ export function Profile(): ReactElement {
         </div>
         <p className="field__hint">Tus estadísticas se guardan en este teléfono.</p>
       </section>
+
+      {dolls.length > 0 && (
+        <section className="section" aria-labelledby="dolls-title">
+          <h2 id="dolls-title" className="section__title">
+            Cómo quedaron en el Paintball
+          </h2>
+          {dolls.map((d) => (
+            <div key={d.round + d.at}>
+              <p className="muted" style={{ fontSize: 'var(--t-s)', marginBottom: 6 }}>
+                {new Date(d.at).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}
+              </p>
+              <div className="pb-dolls">
+                {d.people.map((p, i) => (
+                  <figure key={i}>
+                    <div>
+                      <Doll splats={p.list} colors={d.colors} height={120} label={`${p.name} de frente`} />
+                      <Doll splats={p.list} colors={d.colors} height={120} side={1} label={`${p.name} de espaldas`} />
+                    </div>
+                    <figcaption>
+                      {p.name}: {p.pct}% con pintura
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   )
 }

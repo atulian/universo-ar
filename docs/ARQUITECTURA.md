@@ -243,13 +243,31 @@ La jugabilidad (detección, red, entrada) nunca se recorta para sostener efectos
 
 ---
 
+## 6 bis. Paintball en casa (cámara libre, sin hoja)
+
+Los juegos con `free: true` en `shared/games.ts` no calibran un área: cada teléfono reconoce el
+cuerpo de la otra persona con MediaPipe Pose (modelo lite), dentro del teléfono y en un worker.
+
+- `client/games/paintball/body.ts`: 15 puntos del cuerpo → un sistema de coordenadas por parte
+  (cabeza, torso, brazos, piernas). Decide en qué parte cayó un disparo y dónde se dibuja cada mancha.
+- Una mancha se guarda como parte + posición + frente/espalda, no como un punto de la pantalla.
+  Por eso se mueve con la persona y se ve en el mismo lugar desde cualquier teléfono.
+- `server/games/paintball.ts`: vida, munición, recargas, cadencia, puntos, caídas y la lista de manchas.
+
+Límites:
+- Si el disparo dio en el cuerpo lo decide el teléfono que dispara; el servidor no ve la cámara.
+- No distingue quién es quién: máximo dos jugadores, y se le pega a cualquiera que aparezca en la mira.
+- Frente y espalda se deducen del orden de los hombros: de perfil es aproximado.
+- No hay oclusión: un mueble delante no frena la pintura si el reconocedor igual ve el cuerpo.
+- Probado en Chromium con una foto real como cámara. Falta probarlo en teléfonos físicos.
+
 ## 7. Fases
 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | 1 | Plataforma, salas, QR, motor AR compartido, calibración, demo "Laboratorio AR" | **Construida y probada en simulación.** Falta la prueba con teléfonos físicos (`PRUEBAS-FASE1.md`) |
-| 2 | Zombie Table Defense | Bloqueada hasta validar la Fase 1 en teléfonos físicos |
-| 3 | Wall Climbers | Bloqueada hasta tener Zombie Table Defense estable |
+| 2 | Zombie Table Defense | Jugable; falta validar en teléfonos físicos |
+| 3 | Wall Climbers | Sin empezar (antes se hizo Paintball en casa) |
 
 La demo de la Fase 1 ("Laboratorio AR") incluye:
 

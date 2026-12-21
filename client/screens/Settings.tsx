@@ -157,7 +157,7 @@ export function Settings(): ReactElement {
           Privacidad
         </h2>
         <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-          La imagen de la cámara se analiza dentro de tu teléfono para encontrar la hoja. No se envía a ningún servidor ni se guarda. A la sala solo viajan tu nombre, tu emblema, la posición del teléfono respecto de la hoja y tus acciones de juego.
+          La imagen de la cámara se analiza dentro de tu teléfono para encontrar la hoja o, en el Paintball, la silueta de la otra persona. No se envía a ningún servidor ni se guarda. A la sala solo viajan tu nombre, tu emblema, la posición del teléfono respecto de la hoja y tus acciones de juego.
         </p>
       </section>
     </div>

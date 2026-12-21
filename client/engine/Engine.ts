@@ -40,7 +40,7 @@ import { Effects } from './fx/Effects'
 import { FrameMonitor, PROFILES, type Profile, type ProfileId } from './quality'
 import { audio } from './audio'
 
-export type CameraMode = 'ar' | 'virtual'
+export type CameraMode = 'ar' | 'virtual' | 'free'
 
 export interface FrameInfo {
   dt: number
@@ -61,6 +61,7 @@ export class Engine {
   readonly virtualFloor: Group
   profile: Profile
   mode: CameraMode = 'ar'
+  private freeVirtual = false
   areaSize: Vec2 = [0.9, 0.6]
   readonly monitor: FrameMonitor
   pixelRatio = 1
@@ -225,6 +226,32 @@ export class Engine {
     this.resize()
   }
 
+  /**
+   * Cámara libre (sin hoja): metros con Y hacia arriba y el teléfono en el origen. Con
+   * `virtual` no hay video detrás y el juego dibuja su propio escenario.
+   */
+  setFree(virtual: boolean): void {
+    this.mode = 'free'
+    this.freeVirtual = virtual
+    this.virtualFloor.visible = false
+    ;(this.shadowCatcher.material as ShadowMaterial).opacity = 0
+    this.renderer.setClearColor(virtual ? 0x0c0f24 : 0x000000, virtual ? 1 : 0)
+    this.area.matrixAutoUpdate = false
+    this.area.matrix.identity()
+    this.area.matrixWorldNeedsUpdate = true
+    this.camera.matrix.identity()
+    this.camera.updateMatrixWorld(true)
+    this.sun.position.set(2.5, 6, 2)
+    this.sun.target.position.set(0, 0, -3.5)
+    const sc = this.sun.shadow.camera
+    sc.left = sc.bottom = -4.5
+    sc.right = sc.top = 4.5
+    sc.near = 0.5
+    sc.far = 14
+    sc.updateProjectionMatrix()
+    this.resize()
+  }
+
   setIntrinsics(fNorm: number, videoW: number, videoH: number): void {
     this.intrinsics = { fNorm, videoW, videoH }
     this.updateProjection()
@@ -276,14 +303,14 @@ export class Engine {
     const w = this.canvas.clientWidth || 1
     const h = this.canvas.clientHeight || 1
     this.camera.aspect = w / h
-    if (this.mode === 'ar') {
+    if (this.mode === 'ar' || (this.mode === 'free' && !this.freeVirtual)) {
       const { fNorm, videoW, videoH } = this.intrinsics
       // El video se muestra con object-fit: cover → escala s y recorte centrado.
       const s = Math.max(w / videoW, h / videoH)
       const fCss = fNorm * Math.max(videoW, videoH) * s
       this.camera.fov = (2 * Math.atan(h / (2 * fCss)) * 180) / Math.PI
     } else {
-      this.camera.fov = 50
+      this.camera.fov = this.mode === 'free' ? 58 : 50
     }
     this.camera.updateProjectionMatrix()
     this.fx.setViewport(h * this.pixelRatio, this.camera.fov)

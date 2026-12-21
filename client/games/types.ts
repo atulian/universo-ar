@@ -4,6 +4,16 @@ import type { GameEvent, GameInput } from '../../shared/protocol'
 import type { Calibration, Quat, RoomState, Vec3 } from '../../shared/types'
 import type { Engine } from '../engine/Engine'
 
+/** Cámara libre: para los juegos que no usan la hoja. */
+export interface FreeHost {
+  video: HTMLVideoElement
+  view(): 'none' | 'ar' | 'virtual'
+  facing(): 'environment' | 'user'
+  flip(): Promise<void>
+  /** El juego dice cuándo este teléfono ya puede jugar. */
+  setReady(fn: () => boolean): void
+}
+
 export interface GameContext {
   engine: Engine
   playerId: string
@@ -13,6 +23,7 @@ export interface GameContext {
   serverNow(): number
   /** El teléfono ve la hoja (o está en modo sin cámara). */
   hasPose(): boolean
+  free?: FreeHost
 }
 
 export interface PointerInput {

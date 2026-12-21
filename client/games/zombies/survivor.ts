@@ -129,9 +129,14 @@ function loadGuns(): Promise<Record<string, Object3D>> {
 }
 
 /** Modelo de arma con el caño hacia +Z, la empuñadura en el origen. */
-export async function gunModel(weapon: WeaponId): Promise<Group | null> {
-  const nodes = await loadGuns().catch(() => null)
+export function gunModel(weapon: WeaponId): Promise<Group | null> {
   const kind = GUN_MODEL[weapon]
+  return gunOfKind(kind, GUN_LEN[kind])
+}
+
+/** Igual, por tipo de modelo y con el largo pedido (metros). */
+export async function gunOfKind(kind: 'pistola' | 'escopeta' | 'rifle', length: number): Promise<Group | null> {
+  const nodes = await loadGuns().catch(() => null)
   const src = nodes?.[kind]
   if (!src) return null
   const inst = src.clone(true)
@@ -139,19 +144,19 @@ export async function gunModel(weapon: WeaponId): Promise<Group | null> {
   inst.updateMatrixWorld(true)
   const box = new Box3().setFromObject(inst)
   const size = box.getSize(new Vector3())
-  const k = GUN_LEN[kind] / Math.max(size.x, size.z, 1e-6)
+  const k = length / Math.max(size.x, size.z, 1e-6)
   inst.scale.multiplyScalar(k)
   const g = new Group()
   const pivot = new Group()
   pivot.add(inst)
   inst.position.set(-((box.min.x + box.max.x) / 2) * k, -((box.min.y + box.max.y) / 2) * k, -((box.min.z + box.max.z) / 2) * k)
-  // El largo pasa a Z; los modelos de supervivencia tienen el caño hacia −X.
-  if (size.x > size.z) pivot.rotation.y = Math.PI / 2
+  // El largo pasa a Z, con el caño hacia +Z (los modelos lo traen hacia +X).
+  if (size.x > size.z) pivot.rotation.y = -Math.PI / 2
   g.add(pivot)
   g.traverse((o) => {
     const m = o as unknown as { isMesh?: boolean; castShadow: boolean }
     if (m.isMesh) m.castShadow = true
   })
-  g.userData.len = GUN_LEN[kind]
+  g.userData.len = length
   return g
 }

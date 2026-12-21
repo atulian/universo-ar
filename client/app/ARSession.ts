@@ -38,6 +38,9 @@ export class ARSession {
   readonly pins = new CornerPins()
   camera: CameraSource | null = null
   tracker: MarkerTracker | null = null
+  /** Juego de cámara libre en curso; el juego avisa cuándo está listo para jugar. */
+  free = false
+  freeReady: () => boolean = () => false
   private timers: ReturnType<typeof setInterval>[] = []
   private offFrame: () => void
   private offRender: () => void
@@ -105,6 +108,26 @@ export class ARSession {
     this.hud.set({ view: 'ar' })
   }
 
+  /** Cámara libre: video en vivo sin buscar la hoja (juegos que reconocen personas). */
+  async startFree(facing: 'environment' | 'user' = 'environment'): Promise<void> {
+    this.camera ??= new CameraSource(this.video)
+    await this.camera.start(facing)
+    this.free = true
+    this.video.classList.toggle('video--mirror', facing === 'user')
+    this.intrinsicsKey = ''
+    this.engine.setFree(false)
+    this.engine.world.visible = true
+    this.hud.set({ view: 'ar' })
+  }
+
+  startFreeVirtual(): void {
+    this.camera?.stop()
+    this.free = true
+    this.engine.setFree(true)
+    this.engine.world.visible = true
+    this.hud.set({ view: 'virtual' })
+  }
+
   /** Vista sin cámara: el mismo mundo sobre un piso virtual (para probar o si no hay cámara). */
   startVirtual(): void {
     this.tracker?.stop()
@@ -116,6 +139,7 @@ export class ARSession {
   }
 
   get hasPose(): boolean {
+    if (this.free) return this.hud.state.view !== 'none' && this.freeReady()
     const v = this.hud.state.view
     if (v === 'virtual') return true
     return v === 'ar' && !!this.tracker?.hasPose
@@ -123,6 +147,7 @@ export class ARSession {
 
   setCalibration(cal: Calibration | null): void {
     this.calibration = cal
+    if (this.free) return
     this.engine.setArea(cal)
     if (cal) {
       this.areaGrid.setSize(cal.size[0], cal.size[1])
@@ -186,6 +211,15 @@ export class ARSession {
   // ───────────── Cuadro a cuadro ─────────────
 
   private beforeRender(): void {
+    if (this.free) {
+      const { width: w, height: h } = this.camera ?? { width: 0, height: 0 }
+      const key = `libre:${w}:${h}`
+      if (w && h && key !== this.intrinsicsKey) {
+        this.intrinsicsKey = key
+        this.engine.setIntrinsics(0.755, w, h)
+      }
+      return
+    }
     const t = this.tracker
     if (this.hud.state.view !== 'ar' || !t || !this.camera) return
     t.update()
@@ -206,7 +240,7 @@ export class ARSession {
 
   private sendPose(): void {
     const room = getState().room
-    if (!room || !this.calibration || !this.hasPose) return
+    if (!room || this.free || !this.calibration || !this.hasPose) return
     const { p, q } = this.engine.cameraInArea()
     const r = (v: number) => Math.round(v * 1000) / 1000
     net.send({ t: 'pose', p: [r(p.x), r(p.y), r(p.z)], q: [r(q.x), r(q.y), r(q.z), r(q.w)] })
@@ -216,7 +250,7 @@ export class ARSession {
     const room = getState().room
     if (!room) return
     const aligned = !!this.calibration && this.hasPose
-    const quality = this.hud.state.view === 'virtual' ? 1 : (this.tracker?.quality ?? 0)
+    const quality = this.free || this.hud.state.view === 'virtual' ? 1 : (this.tracker?.quality ?? 0)
     const now = performance.now()
     const changed = aligned !== this.lastStatus.aligned || Math.abs(quality - this.lastStatus.quality) > 0.15
     if (!changed && now - this.lastStatus.at < 3000) return

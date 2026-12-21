@@ -167,7 +167,7 @@ export function Lobby(): ReactElement | null {
                   title={g.status !== 'available' ? `En desarrollo (fase ${g.phase})` : undefined}
                   onClick={() => send({ t: 'room:game', gameId: g.id, modeId: g.modes[0].id })}
                 >
-                  {g.id === 'lab' ? 'Laboratorio' : g.id === 'zombie-table-defense' ? 'Zombies' : 'Escalada'}
+                  {g.short}
                 </button>
               ))}
             </div>
@@ -192,13 +192,19 @@ export function Lobby(): ReactElement | null {
               send({ t: 'room:calibrate' })
             }}
           >
-            Preparar la mesa
+            {game.free ? 'Abrir la cámara' : 'Preparar la mesa'}
           </button>
           <p className="muted" style={{ fontSize: 'var(--t-s)', textAlign: 'center' }}>
-            Tené a mano la hoja impresa.{' '}
-            <button type="button" className="link-btn" onClick={() => go('marker')}>
-              Ver la hoja
-            </button>
+            {game.free ? (
+              'No hace falta la hoja: tu teléfono reconoce a la otra persona.'
+            ) : (
+              <>
+                Tené a mano la hoja impresa.{' '}
+                <button type="button" className="link-btn" onClick={() => go('marker')}>
+                  Ver la hoja
+                </button>
+              </>
+            )}
           </p>
           <button type="button" className="btn btn--danger btn--block" onClick={() => setConfirmClose(true)}>
             Cerrar la sala
@@ -208,7 +214,7 @@ export function Lobby(): ReactElement | null {
         <section className="panel" aria-live="polite">
           <b>Esperando al anfitrión</b>
           <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-            Cuando prepare la mesa se va a abrir la cámara. Mientras, elegí tu personaje y tené a la vista la hoja impresa.
+            {game.free ? 'Cuando arranque se va a abrir la cámara. Busquen un lugar con buena luz.' : 'Cuando prepare la mesa se va a abrir la cámara. Mientras, elegí tu personaje y tené a la vista la hoja impresa.'}
           </p>
           <button type="button" className="btn btn--danger btn--block" onClick={leaveRoom}>
             Salir de la sala

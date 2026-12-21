@@ -1,6 +1,6 @@
 // Resultados de la partida con revancha inmediata.
 
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { RoomState } from '../../../shared/types'
 import { getGame, getMode } from '../../../shared/games'
 import { getCharacter } from '../../../shared/characters'
@@ -17,12 +17,15 @@ const STAT_LABEL: Record<string, string> = {
   bajas: 'Bajas',
   combos: 'Combos',
   jefes: 'Jefes',
+  volteos: 'Caídas del rival',
+  cabezas: 'A la cabeza',
+  pintado: 'Con pintura',
 }
 
 /** Datos que se muestran por jugador (el resto queda para las estadísticas del perfil). */
-const HIDDEN_STATS = new Set(['oleada'])
+const HIDDEN_STATS = new Set(['oleada', 'pintado'])
 
-export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
+export function ResultsPanel({ room, children }: { room: RoomState; children?: ReactNode }): ReactElement {
   const playerId = useStore((s) => s.playerId)
   const res = room.lastResult
   const host = room.hostId === playerId
@@ -32,7 +35,7 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
   const timed = (mode?.duration ?? 0) > 0
   const versus = room.modeId === 'versus'
   const survival = res?.outcome === 'victory' || res?.outcome === 'defeat'
-  const ranked = timed || versus
+  const ranked = timed || versus || room.modeId === 'caidas'
   const winner = ranked && lines.length > 1 && lines[0].score > (lines[1]?.score ?? -1) ? lines[0] : null
   const wave = lines[0]?.stats.oleada ?? 0
   const winnerName = winner ? (winner.playerId === playerId ? 'vos' : (room.players.find((p) => p.id === winner.playerId)?.name ?? 'otro jugador')) : ''
@@ -50,7 +53,7 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
   } else if (winner) title = winner.playerId === playerId ? '¡Ganaste!' : `Ganó ${winnerName}`
   else if (timed) title = lines.length > 1 ? 'Empate' : `${lines[0]?.score ?? 0} puntos`
   else title = 'Fin de la exploración'
-  const showScore = timed || survival
+  const showScore = ranked || survival
   return (
     <div className="glass results" role="dialog" aria-label="Resultados">
       <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
@@ -72,7 +75,7 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
                 <span className="player__meta">
                   {Object.entries(l.stats)
                     .filter(([k]) => !HIDDEN_STATS.has(k))
-                    .map(([k, v]) => `${STAT_LABEL[k] ?? k} ${k === 'precision' ? `${v} %` : v}`)
+                    .map(([k, v]) => `${STAT_LABEL[k] ?? k} ${k === 'precision' || k === 'pintado' ? `${v} %` : v}`)
                     .join(', ')}
                 </span>
               </div>
@@ -81,6 +84,7 @@ export function ResultsPanel({ room }: { room: RoomState }): ReactElement {
           )
         })}
       </ul>
+      {children}
       {host ? (
         <div className="btn-row">
           <button

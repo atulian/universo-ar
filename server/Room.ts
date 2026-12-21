@@ -20,7 +20,8 @@ import type {
   Vec3,
 } from '../shared/types'
 import { CHARACTERS } from '../shared/characters'
-import { getGame, getMode } from '../shared/games'
+import { defaultCalibration } from '../shared/area'
+import { getGame, getMode, minPlayers } from '../shared/games'
 import { isObj, num, oneOf, quat, unit3, vec2, vec3 } from '../shared/validate'
 import { getServerGame } from './games'
 import type { ServerGame } from './games/types'
@@ -252,6 +253,8 @@ export class Room {
         if (!isHost) return 'NOT_HOST'
         if (this.phase === 'playing') this.stopGame()
         this.phase = 'calibrating'
+        // Los juegos de cámara libre no usan la hoja: el área es solo un valor por defecto.
+        if (getGame(this.gameId)?.free) this.calibration ??= { ...defaultCalibration('table'), version: 1 }
         for (const s of this.seats.values()) s.info.ready = false
         this.queueBroadcast()
         return null
@@ -333,7 +336,7 @@ export class Room {
     const factory = getServerGame(this.gameId)
     if (!game || !factory) return 'UNKNOWN_GAME'
     const connected = this.players.filter((p) => p.connected)
-    if (connected.length < game.minPlayers) return 'NOT_READY'
+    if (connected.length < minPlayers(game, this.modeId)) return 'NOT_READY'
     if (!rematch && connected.some((p) => p.id !== this.hostId && !p.ready)) return 'NOT_READY'
 
     this.stopGame()

@@ -54,6 +54,10 @@ export type Sfx =
   | 'mutate'
   | 'ricochet'
   | 'fuse'
+  // Paintball
+  | 'marker'
+  | 'paint'
+  | 'reload'
 
 type Pos = { x: number; y: number; z: number }
 
@@ -348,6 +352,24 @@ class AudioEngine {
         // Silbido de gas antes de que estalle la garrafa.
         this.noiseBurst(d, 0.16, 0.35, 6000, 2500, 0.5)
         this.tone(d, 'square', 1400, 2400, 0.14, 0.05)
+        break
+      case 'marker':
+        // Marcadora de aire comprimido: golpe seco y soplido.
+        this.tone(d, 'square', 210 * vary, 70, 0.05, 0.3)
+        this.noiseBurst(d, 0.11, 0.5, 5200 * vary, 1400, 0.9)
+        this.noiseBurst(d, 0.05, 0.2, 9000, 5000, 0.6, 0.05)
+        break
+      case 'paint':
+        // Impacto de pintura: chasquido mojado.
+        this.noiseBurst(d, 0.13, 0.6, 2600 * vary, 260, 3)
+        this.tone(d, 'sine', 420 * vary, 90, 0.1, 0.4)
+        this.noiseBurst(d, 0.16, 0.18, 1200, 300, 5, 0.06)
+        break
+      case 'reload':
+        this.noiseBurst(d, 0.05, 0.35, 3200, 900, 2)
+        this.tone(d, 'square', 320, 180, 0.04, 0.12)
+        this.noiseBurst(d, 0.06, 0.4, 4200, 1200, 2, 0.17)
+        this.tone(d, 'square', 520, 340, 0.05, 0.15, 0.17)
         break
       case 'pulse':
         this.tone(d, 'sine', 80, 50, 0.5, 0.35)

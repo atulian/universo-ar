@@ -57,7 +57,7 @@ export function GameScreen(): ReactElement | null {
     navigator.permissions
       ?.query({ name: 'camera' as PermissionName })
       .then((st) => {
-        if (st.state === 'granted') void s.startAR().catch(() => undefined)
+        if (st.state === 'granted') void (isFree() ? s.startFree() : s.startAR()).catch(() => undefined)
       })
       .catch(() => undefined)
     return () => {
@@ -94,6 +94,13 @@ export function GameScreen(): ReactElement | null {
       send: (input) => net.send({ t: 'input', seq: ++seq, input }),
       serverNow: () => net.serverNow(),
       hasPose: () => session.hasPose,
+      free: {
+        video: videoRef.current!,
+        view: () => session.hud.state.view,
+        facing: () => session.camera?.facing ?? 'environment',
+        flip: () => session.startFree(session.camera?.facing === 'user' ? 'environment' : 'user'),
+        setReady: (fn) => (session.freeReady = fn),
+      },
     }
     const g = def.create(ctx)
     setGame(g)
@@ -128,7 +135,7 @@ export function GameScreen(): ReactElement | null {
   const phase = room?.phase
   useEffect(() => {
     if (!session) return
-    const calibrating = phase === 'calibrating'
+    const calibrating = phase === 'calibrating' && !isFree()
     session.showGuides(calibrating, calibrating)
   }, [session, phase])
 
@@ -152,7 +159,7 @@ export function GameScreen(): ReactElement | null {
     setStarting(true)
     setCamError('')
     try {
-      await session.startAR()
+      await (isFree() ? session.startFree() : session.startAR())
     } catch (e) {
       setCamError(e instanceof CameraError ? e.message : 'No se pudo abrir la cámara. Cerrá otras apps que la estén usando y probá de nuevo.')
     } finally {
@@ -162,7 +169,8 @@ export function GameScreen(): ReactElement | null {
 
   const startVirtual = useCallback(() => {
     audio.unlock()
-    session?.startVirtual()
+    if (isFree()) session?.startFreeVirtual()
+    else session?.startVirtual()
   }, [session])
 
   // ───────────── Toques ─────────────
@@ -244,9 +252,13 @@ export function GameScreen(): ReactElement | null {
   const host = room.hostId === playerId
   const def = getClientGame(room.gameId)
   const Hud = def?.Hud
+  const Ready = def?.Ready
+  const Results = def?.Results
   const gameInfo = getGame(room.gameId)
+  const free = !!gameInfo?.free
+  const canVirtual = !free || !!(gameInfo && getMode(gameInfo, room.modeId).virtual)
   const track = TRACK_LABEL[hud.view === 'virtual' ? 'tracking' : hud.tracking] ?? TRACK_LABEL.idle
-  const lostDuringPlay = hud.view === 'ar' && phase !== 'calibrating' && (hud.tracking === 'searching' || hud.tracking === 'lost')
+  const lostDuringPlay = !free && hud.view === 'ar' && phase !== 'calibrating' && (hud.tracking === 'searching' || hud.tracking === 'lost')
 
   return (
     <div className={`stage${hud.view === 'virtual' ? ' stage--virtual' : ''}`}>
@@ -268,7 +280,7 @@ export function GameScreen(): ReactElement | null {
             <button type="button" className="icon-btn" onClick={() => setMenu(true)} aria-label="Menú de la partida">
               <Icon name="menu" />
             </button>
-            {hud.view !== 'none' && (
+            {hud.view !== 'none' && !free && (
               <div className="glass track-pill" role="status">
                 <span className={`dot${track[1] ? ` dot--${track[1]}` : ''}`} />
                 {hud.view === 'virtual' ? 'Vista 3D sin cámara' : track[0]}
@@ -281,7 +293,8 @@ export function GameScreen(): ReactElement | null {
         </div>
 
         <div className="hud__bottom">
-          {phase === 'calibrating' && session && hud.view !== 'none' && (host ? <HostCalibration session={session} hud={hud} room={room} cornerApi={cornerApi} /> : <GuestCalibration hud={hud} room={room} />)}
+          {phase === 'calibrating' && free && Ready && game && hud.view !== 'none' && <Ready game={game} room={room} playerId={playerId} />}
+          {phase === 'calibrating' && !free && session && hud.view !== 'none' && (host ? <HostCalibration session={session} hud={hud} room={room} cornerApi={cornerApi} /> : <GuestCalibration hud={hud} room={room} />)}
           {phase === 'playing' && Hud && game && <Hud game={game} room={room} playerId={playerId} phase="bottom" />}
         </div>
       </div>
@@ -297,14 +310,16 @@ export function GameScreen(): ReactElement | null {
 
       {phase === 'results' && (
         <div className="hud" style={{ justifyContent: 'center' }}>
-          <ResultsPanel room={room} />
+          <ResultsPanel room={room}>{Results && game && <Results game={game} room={room} />}</ResultsPanel>
         </div>
       )}
 
       {showStats && hud.view !== 'none' && (
         <div className="glass debug" aria-hidden="true">
           {`${hud.fps} FPS  ${QUALITY_LABEL[hud.profile]}\n`}
-          {hud.view === 'ar'
+          {free
+            ? ((game as { stats?: string } | null)?.stats ?? '')
+            : hud.view === 'ar'
             ? `detección ${hud.detectMs} ms  ${hud.detectHz} Hz\nmarcadores ${hud.markers}/6  calidad ${Math.round(hud.quality * 100)} %\ncampo visual ${fovDeg(hud.fNorm)}°  confianza ${hud.focalConfidence}\ngiroscopio ${hud.gyro ? 'validado' : 'no'}`
             : 'sin cámara'}
         </div>
@@ -315,7 +330,11 @@ export function GameScreen(): ReactElement | null {
           <div className="gate__inner">
             <h1 style={{ fontSize: 'var(--t-2xl)' }}>{gameInfo?.name ?? 'Partida'}</h1>
             <p style={{ color: 'var(--paper-dim)' }}>
-              Activá la cámara y apuntala a la hoja impresa: es la referencia que comparten todos los teléfonos para ver el juego en el mismo lugar.
+              {free
+                ? canVirtual
+                  ? 'Activá la cámara y apuntale a alguien que tengas cerca, o practicá con un muñeco virtual.'
+                  : 'Activá la cámara: tu teléfono reconoce a la otra persona y ahí es donde se pega la pintura.'
+                : 'Activá la cámara y apuntala a la hoja impresa: es la referencia que comparten todos los teléfonos para ver el juego en el mismo lugar.'}
             </p>
             <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
               La imagen se analiza en tu teléfono. No se envía ni se guarda.
@@ -328,29 +347,33 @@ export function GameScreen(): ReactElement | null {
             <button type="button" className="btn btn--primary btn--big" disabled={!session || starting} onClick={startCamera}>
               <Icon name="camera" /> {starting ? 'Abriendo cámara' : 'Activar cámara'}
             </button>
-            <button type="button" className="btn btn--ghost" disabled={!session} onClick={startVirtual}>
-              <Icon name="eye" /> Ver en 3D sin cámara
-            </button>
-            <button type="button" className="link-btn" style={{ alignSelf: 'center' }} onClick={() => setSheet(true)}>
-              No tengo la hoja impresa
-            </button>
+            {canVirtual && (
+              <button type="button" className="btn btn--ghost" disabled={!session} onClick={startVirtual}>
+                <Icon name="eye" /> {free ? 'Practicar con un muñeco' : 'Ver en 3D sin cámara'}
+              </button>
+            )}
+            {!free && (
+              <button type="button" className="link-btn" style={{ alignSelf: 'center' }} onClick={() => setSheet(true)}>
+                No tengo la hoja impresa
+              </button>
+            )}
           </div>
         </div>
       )}
 
       <BottomSheet open={menu} onClose={() => setMenu(false)} label="Menú de la partida">
         <h2 style={{ fontSize: 'var(--t-l)' }}>Sala {room.code}</h2>
-        {room.calibration && (
+        {room.calibration && !free && (
           <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
             {SURFACE_LABEL[room.calibration.surface]}, área de {Math.round(room.calibration.size[0] * 100)} × {Math.round(room.calibration.size[1] * 100)} cm
           </p>
         )}
-        {host && phase !== 'calibrating' && (
+        {host && !free && phase !== 'calibrating' && (
           <button type="button" className="btn btn--block" onClick={() => (send({ t: 'room:calibrate' }), setMenu(false))}>
             <Icon name="grid" /> Recalibrar el área
           </button>
         )}
-        {hud.view === 'ar' && (
+        {hud.view === 'ar' && !free && (
           <button type="button" className="btn btn--block" onClick={() => (session?.tracker?.resetTracking(false), setMenu(false))}>
             <Icon name="refresh" /> Reiniciar seguimiento
           </button>
@@ -360,9 +383,11 @@ export function GameScreen(): ReactElement | null {
             <Icon name="camera" /> Usar la cámara
           </button>
         ) : (
-          <button type="button" className="btn btn--block" onClick={() => (startVirtual(), setMenu(false))}>
-            <Icon name="eye" /> Ver en 3D sin cámara
-          </button>
+          canVirtual && (
+            <button type="button" className="btn btn--block" onClick={() => (startVirtual(), setMenu(false))}>
+              <Icon name="eye" /> {free ? 'Practicar con un muñeco' : 'Ver en 3D sin cámara'}
+            </button>
+          )
         )}
         <div className="setting">
           <div className="setting__text">
@@ -395,6 +420,11 @@ export function GameScreen(): ReactElement | null {
       </BottomSheet>
     </div>
   )
+}
+
+/** El juego de la sala usa la cámara libre, sin hoja. */
+function isFree(): boolean {
+  return !!getGame(getState().room?.gameId ?? '')?.free
 }
 
 function fovDeg(fNorm: number): number {
