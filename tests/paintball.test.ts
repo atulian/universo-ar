@@ -141,7 +141,7 @@ describe('Paintball: reglas en el servidor', () => {
   it('si alguien se va, la partida termina', () => {
     const s = setup()
     s.game.playerLeft('b')
-    expect(s.result()).toBeTruthy()
+    expect(s.result().lines.map((l: any) => l.name)).toEqual(['a', 'b'])
   })
 })
 

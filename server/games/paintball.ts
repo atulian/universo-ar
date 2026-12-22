@@ -54,6 +54,8 @@ const PELLET = 4
 class PaintballGame implements ServerGame {
   private fighters = new Map<string, Fighter>()
   private order: string[] = []
+  /** Nombre y color de quienes empezaron: si alguien se va, su resultado queda completo. */
+  private who = new Map<string, { name: string; color: string }>()
   private colors: string[] = []
   private startAt = 0
   private nextId = 1
@@ -72,6 +74,7 @@ class PaintballGame implements ServerGame {
   start(): void {
     const players = this.ctx.players().filter((p) => p.connected !== false)
     this.order = players.map((p) => p.id)
+    this.who = new Map(players.map((p) => [p.id, { name: p.name, color: p.color }]))
     this.colors = assignPaint(players.map((p) => p.color ?? ''))
     for (const id of this.order) {
       this.add(id)
@@ -236,10 +239,9 @@ class PaintballGame implements ServerGame {
   private finish(): void {
     if (this.ended) return
     this.ended = true
-    const infos = this.ctx.players()
     const lines = this.order.map((id) => {
       const f = this.fighters.get(id)!
-      const p = infos.find((x) => x.id === id)
+      const p = this.who.get(id)
       const stats: Record<string, number> = {
         volteos: f.downs,
         cabezas: f.heads,

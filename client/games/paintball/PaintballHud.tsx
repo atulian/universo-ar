@@ -1,6 +1,6 @@
 // Interfaz del Paintball: marcador arriba, mira al centro, arsenal y gatillo abajo.
 
-import { useEffect, useMemo, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
 import { BOMB, FALLS_TO_WIN, KO_MS, PAINT_WEAPONS, packSplats } from '../../../shared/paintball'
 import type { RoomState } from '../../../shared/types'
 import { getGame, minPlayers } from '../../../shared/games'
@@ -12,11 +12,14 @@ import type { ClientGame } from '../types'
 import { Doll } from './Doll'
 import { saveDolls } from './dolls'
 import type { PaintballGame } from './PaintballGame'
+import { makePoster, sharePoster } from './poster'
+import { toast } from '../../state/store'
 
 const GLYPH = [
-  'M4 9h13l1.5-1.5H20V11h-3l-1.5 1.5h-3L12 18H8.5l1-5.5H4z',
-  'M2 11h19.5M2 11v2h11l-1 4h3l1-4h5.5v-2M7 13l-1 3.5M17 9v2',
-  'M2 10h18l1-1.5h1.5V12H15l-2 1.5h-2.5L9.5 18H6l1-4.5H2zM5 12h6',
+  // Siluetas de las tres marcadoras, con la tolva arriba.
+  'M4 11h12v4H4zM16 12.2h4.5M20.5 11v3M12.5 15l1 5h-3l-1-5M8 11V9.8M8 9.8a2.9 2.9 0 1 1 .01 0Z',
+  'M6.5 10.5h9v4h-9zM15.5 12.5h7M17.5 11v3M19.5 11v3M21.5 11v3M6.5 12.5H4a2 2 0 1 0 0 2.5h2.5M9 14.5l-1 4.5h3l.7-4.5M11 10.5V9M7.5 6.5c0-1.5 1.5-2.5 3.5-2.5s3.5 1 3.5 2.5S13 9 11 9 7.5 8 7.5 6.5Z',
+  'M3 10.5h8v5H3zM11 11h11M11 13.5h11M22 10v4.5M14 13.5v3h4v-3M6 15.5l-1 4.5h3l1-4.5M7 10.5V9M4 5.5h6V9H4zM6 5.5V9M8 5.5V9',
   'M12 21a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm0-13V5.5m0 0c0-2 2.5-2.5 4-1.5M8.5 14.5a3.5 3.5 0 0 1 2.5-3',
 ]
 
@@ -78,7 +81,14 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
           </div>
         )}
         {count && hud.left > 0 && (
-          <div className="pb-count">
+          <div className="pb-count" style={tint}>
+            {!practice && (
+              <div className="pb-vs">
+                <span className="pb-vs__a">{room.players.find((p) => p.id === playerId)?.name ?? 'Vos'}</span>
+                <i>contra</i>
+                <span className="pb-vs__b">{pg.foeName}</span>
+              </div>
+            )}
             <div className="countdown" key={hud.left} aria-live="assertive">
               {hud.left}
             </div>
@@ -88,7 +98,10 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
         {hud.ko > 0 && (
           <div className="pb-ko" style={tint} role="status">
             <strong>¡Te pintaron!</strong>
-            <span>Volvés en {hud.ko}</span>
+            <span className="pb-ko__n" key={hud.ko}>
+              {hud.ko}
+            </span>
+            <span>Tu pintura queda. Volvés con la vida llena.</span>
             <div className="pb-ko__bar">
               <i style={{ animationDuration: `${KO_MS}ms` }} />
             </div>
@@ -130,7 +143,7 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
             </button>
             <button type="button" className="pb-ammo" onClick={() => pg.reload()} aria-label={hud.reloading ? 'Recargando' : `Recargar ${def.name}: quedan ${hud.ammo}`}>
               <b>{hud.reloading ? '···' : hud.ammo}</b>
-              <span>{hud.reloading ? 'Recargando' : 'Recargar'}</span>
+              <span>{hud.reloading ? 'Cargando' : 'Recargar'}</span>
             </button>
             <button
               type="button"
@@ -158,7 +171,7 @@ function MyDoll({ pg, rev, id, hp }: { pg: PaintballGame; rev: number; id: strin
   const list = useMemo(() => pg.splats.get(id) ?? [], [pg, rev, id])
   return (
     <div className="pb-me glass">
-      <Doll splats={list} colors={pg.colors} height={86} label={`Dónde te pintaron: ${list.length} manchas`} />
+      <Doll splats={list} colors={pg.colors} height={92} team={pg.hud.state.myColor} label={`Dónde te pintaron: ${list.length} manchas`} />
       <div className="pb-hp" role="meter" aria-label="Tu vida" aria-valuenow={hp} aria-valuemin={0} aria-valuemax={100}>
         <i style={{ height: `${hp}%`, background: hp > 50 ? 'var(--go)' : hp > 25 ? '#ffb300' : 'var(--stop)' }} />
       </div>
@@ -252,25 +265,45 @@ export function PaintballResults({ game, room }: { game: ClientGame; room: RoomS
   const lines = room.lastResult?.lines ?? []
   const key = `${room.code}:${room.round}`
   const total = hud.paintRev
+  const [busy, setBusy] = useState(false)
+  const colorOf = (id: string) => pg.colors[pg.order.indexOf(id)] ?? '#7c4dff'
+  const share = async () => {
+    setBusy(true)
+    try {
+      const sorted = [...lines].sort((a, b) => b.score - a.score)
+      const tie = sorted[0].score === sorted[1].score
+      const blob = await makePoster(
+        tie ? '¡Empate!' : `Ganó ${sorted[0].name}`,
+        room.modeId === 'caidas' ? 'derribos' : 'puntos',
+        sorted.map((l) => ({ name: l.name, color: colorOf(l.playerId), score: l.score, pct: l.stats.pintado ?? 0, splats: pg.splats.get(l.playerId) ?? [] })),
+        pg.colors,
+      )
+      if ((await sharePoster(blob)) === 'saved') toast('Imagen guardada en tus descargas', 'success')
+    } catch {
+      toast('No se pudo crear la imagen. Probá de nuevo.', 'error')
+    }
+    setBusy(false)
+  }
   useEffect(() => {
     if (practice || lines.length < 2) return
     saveDolls({
       at: Date.now(),
       round: key,
-      people: lines.map((l) => ({ name: l.name, pct: l.stats.pintado ?? 0, score: l.score, splats: packSplats((pg.splats.get(l.playerId) ?? []).filter((s) => s.id >= 0)) })),
+      people: lines.map((l) => ({ name: l.name, pct: l.stats.pintado ?? 0, score: l.score, color: colorOf(l.playerId), splats: packSplats((pg.splats.get(l.playerId) ?? []).filter((s) => s.id >= 0)) })),
       colors: pg.colors,
     })
   }, [key, total]) // eslint-disable-line react-hooks/exhaustive-deps
   if (practice || lines.length < 2) return null
   return (
+    <>
     <div className="pb-dolls">
       {lines.map((l) => {
         const list = pg.splats.get(l.playerId) ?? []
         return (
           <figure key={l.playerId}>
             <div>
-              <Doll splats={list} colors={pg.colors} height={128} label={`${l.name} de frente`} />
-              <Doll splats={list} colors={pg.colors} height={128} side={1} label={`${l.name} de espaldas`} />
+              <Doll splats={list} colors={pg.colors} height={128} team={colorOf(l.playerId)} label={`${l.name} de frente`} />
+              <Doll splats={list} colors={pg.colors} height={128} side={1} team={colorOf(l.playerId)} label={`${l.name} de espaldas`} />
             </div>
             <figcaption>
               {l.name}: {l.stats.pintado ?? 0}% con pintura
@@ -279,5 +312,9 @@ export function PaintballResults({ game, room }: { game: ClientGame; room: RoomS
         )
       })}
     </div>
+    <button type="button" className="btn btn--block" disabled={busy} onClick={() => void share()}>
+      {busy ? 'Armando la imagen' : 'Compartir cómo quedaron'}
+    </button>
+    </>
   )
 }

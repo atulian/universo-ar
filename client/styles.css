@@ -2518,8 +2518,97 @@ input[type='range'] {
   place-content: center;
   justify-items: center;
   gap: 8px;
-  background: color-mix(in srgb, var(--theirs) 52%, rgba(8, 9, 28, 0.78));
+  padding: 24px;
+  text-align: center;
+  background: radial-gradient(closest-side, rgba(12, 10, 36, 0.62), transparent);
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  animation: pb-ko-in 420ms 300ms ease-out both;
+}
+
+@keyframes pb-ko-in {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.pb-ko .pb-ko__n {
+  font: 800 6rem / 1 var(--font-display);
+  animation: pb-pop 320ms cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes pb-pop {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+.pb-vs {
+  display: grid;
+  width: 100vw;
+  margin-bottom: 22px;
+  overflow: hidden;
+  font: 800 var(--t-2xl) / 1.1 var(--font-display);
+  color: #0f1030;
+}
+
+.pb-vs span {
+  padding: 14px 28px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-vs__a {
+  text-align: left;
+  background: var(--mine);
+  clip-path: polygon(0 0, 100% 0, 88% 100%, 0 100%);
+  margin-right: 14%;
+  animation: pb-from-left 620ms cubic-bezier(0.16, 1.1, 0.3, 1) both;
+}
+
+.pb-vs__b {
+  text-align: right;
+  background: var(--theirs);
+  clip-path: polygon(12% 0, 100% 0, 100% 100%, 0 100%);
+  margin-left: 14%;
+  animation: pb-from-right 620ms 140ms cubic-bezier(0.16, 1.1, 0.3, 1) both;
+}
+
+.pb-vs i {
+  justify-self: center;
+  padding: 5px 0;
+  font: 700 var(--t-m, 1rem) / 1 var(--font-ui);
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+  animation: pb-pop 360ms 520ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+@keyframes pb-from-left {
+  from {
+    transform: translateX(-105%);
+  }
+}
+
+@keyframes pb-from-right {
+  from {
+    transform: translateX(105%);
+  }
+}
+
+@media (max-height: 480px) {
+  .pb-vs {
+    grid-auto-flow: column;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .pb-vs span {
+    margin: 0;
+  }
+  .pb-vs i {
+    padding: 0 14px;
+  }
 }
 
 .pb-ko strong {
@@ -2749,5 +2838,19 @@ input[type='range'] {
 @media (prefers-reduced-motion: reduce) {
   .pb-bomb.is-ready {
     animation: none;
+  }
+}
+
+/* El resultado entra cuando el telón de pintura ya cubrió la pantalla. */
+@media (prefers-reduced-motion: no-preference) {
+  .results {
+    animation: results-in 460ms 560ms cubic-bezier(0.16, 1.1, 0.3, 1) both;
+  }
+}
+
+@keyframes results-in {
+  from {
+    opacity: 0;
+    transform: translateY(36px) scale(0.94);
   }
 }

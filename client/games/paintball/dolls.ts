@@ -3,7 +3,7 @@
 export interface SavedDoll {
   at: number
   round: string
-  people: { name: string; pct: number; score: number; splats: number[] }[]
+  people: { name: string; pct: number; score: number; splats: number[]; color?: string }[]
   colors: string[]
 }
 

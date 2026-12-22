@@ -128,8 +128,8 @@ export function Profile(): ReactElement {
                 {d.people.map((p, i) => (
                   <figure key={i}>
                     <div>
-                      <Doll splats={p.list} colors={d.colors} height={120} label={`${p.name} de frente`} />
-                      <Doll splats={p.list} colors={d.colors} height={120} side={1} label={`${p.name} de espaldas`} />
+                      <Doll splats={p.list} colors={d.colors} height={120} team={p.color} label={`${p.name} de frente`} />
+                      <Doll splats={p.list} colors={d.colors} height={120} side={1} team={p.color} label={`${p.name} de espaldas`} />
                     </div>
                     <figcaption>
                       {p.name}: {p.pct}% con pintura
