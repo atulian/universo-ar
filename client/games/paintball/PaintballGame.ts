@@ -24,6 +24,8 @@ import { ViewModel } from './viewmodel'
 
 export interface PaintHud {
   detector: 'off' | 'loading' | 'ready' | 'failed'
+  /** Por qué falló el reconocedor. */
+  fault: { kind: 'red' | 'viejo' | 'motor'; detail: string } | null
   progress: number
   /** Se ve a alguien en la cámara. */
   body: boolean
@@ -114,6 +116,7 @@ export class PaintballGame implements ClientGame {
     this.overlay.setAttribute('aria-hidden', 'true')
     this.hud = new HudStore<PaintHud>({
       detector: 'off',
+      fault: null,
       progress: 0,
       body: false,
       onTarget: false,
@@ -496,14 +499,28 @@ export class PaintballGame implements ClientGame {
 
   private async loadDetector(): Promise<void> {
     if (__INLINE_MODELS__ || this.hud.state.detector !== 'off') return
-    this.hud.set({ detector: 'loading' })
-    const { PoseSource } = await import('./PoseSource')
+    this.hud.set({ detector: 'loading', progress: 0, fault: null })
+    let PoseSource: typeof import('./PoseSource').PoseSource
+    try {
+      ;({ PoseSource } = await import('./PoseSource'))
+    } catch (e) {
+      this.hud.set({ detector: 'failed', fault: { kind: 'red', detail: String(e) } })
+      return
+    }
     if (this.disposed) return
     const src: PoseSource = new PoseSource(
       (pts, t) => this.onBody(pts, t),
-      () => this.hud.set({ detector: src.status, progress: Math.round(src.progress * 100) }),
+      () => this.hud.set({ detector: src.status, progress: Math.round(src.progress * 100), fault: src.status === 'failed' ? { kind: src.fault, detail: src.detail } : null }),
     )
     this.pose = src
+  }
+
+  retryDetector(): void {
+    this.pose?.dispose()
+    this.pose = null
+    this.poseVideo = null
+    this.hud.set({ detector: 'off' })
+    void this.loadDetector()
   }
 
   /** Puntos normalizados del video → píxeles de pantalla (object-fit: cover, y espejo en selfie). */

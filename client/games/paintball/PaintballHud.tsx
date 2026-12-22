@@ -179,6 +179,13 @@ function MyDoll({ pg, rev, id, hp }: { pg: PaintballGame; rev: number; id: strin
   )
 }
 
+/** Qué decir según por qué no arrancó el reconocedor. */
+const FAULT = {
+  red: ['Se cortó la descarga', 'El reconocedor pesa unos 20 MB y no terminó de bajar. Acercate al Wi-Fi y tocá Reintentar.'],
+  viejo: ['Hay que actualizar el teléfono', 'El reconocedor necesita iOS 16.4 o más nuevo en iPhone, o un Chrome actualizado en Android.'],
+  motor: ['No arrancó el reconocedor', 'Tocá Reintentar. Si sigue igual, cerrá otras aplicaciones, volvé a entrar y mandá una captura del detalle.'],
+} as const
+
 /** Preparación: cargar el reconocedor y comprobar que ve a la otra persona. */
 export function PaintballReady({ game, room, playerId }: { game: ClientGame; room: RoomState; playerId: string }): ReactElement {
   const pg = game as PaintballGame
@@ -194,10 +201,20 @@ export function PaintballReady({ game, room, playerId }: { game: ClientGame; roo
   if (hud.detector === 'failed' && !hud.virtual) {
     return (
       <div className="glass calib" role="alert">
-        <p className="calib__title">Este navegador no puede reconocer personas</p>
+        <p className="calib__title">{FAULT[hud.fault?.kind ?? 'motor'][0]}</p>
         <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-          Actualizá Chrome o Safari y volvé a entrar. También puede ser la conexión: el reconocedor se descarga una sola vez.
+          {FAULT[hud.fault?.kind ?? 'motor'][1]}
         </p>
+        <button type="button" className="btn btn--primary btn--block" onClick={() => pg.retryDetector()}>
+          Reintentar
+        </button>
+        {hud.fault?.detail && (
+          <details className="pb-detail">
+            <summary>Detalle del error</summary>
+            <p>{hud.fault.detail}</p>
+            <p>{navigator.userAgent}</p>
+          </details>
+        )}
       </div>
     )
   }
@@ -209,7 +226,7 @@ export function PaintballReady({ game, room, playerId }: { game: ClientGame; roo
           <div className="pb-load" role="progressbar" aria-valuenow={hud.progress} aria-valuemin={0} aria-valuemax={100} aria-label="Descarga del reconocedor">
             <i style={{ width: `${Math.max(4, hud.progress)}%` }} />
           </div>
-          <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Es una descarga de unos 15 MB, solo la primera vez.</p>
+          <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Es una descarga de unos 20 MB, solo la primera vez.</p>
         </>
       ) : (
         <p className="muted" style={{ fontSize: 'var(--t-s)' }}>

@@ -1,10 +1,10 @@
-import { createDetector, type Detector } from './detector'
+import { DetectorError, createDetector, type Detector, type DetectorFault } from './detector'
 
 export type PoseRequest = { type: 'init'; base: string } | { type: 'frame'; t: number; bitmap: ImageBitmap }
 export type PoseResponse =
   | { type: 'progress'; k: number }
   | { type: 'ready'; delegate: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; fault: DetectorFault }
   | { type: 'pose'; t: number; ms: number; pts: Float32Array | null }
 
 let det: Detector | null = null
@@ -23,6 +23,6 @@ self.onmessage = async (e: MessageEvent<PoseRequest>) => {
       post({ type: 'pose', t: m.t, ms: performance.now() - t0, pts }, pts ? [pts.buffer as ArrayBuffer] : [])
     }
   } catch (err) {
-    post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    post({ type: 'error', message: err instanceof Error ? err.message : String(err), fault: err instanceof DetectorError ? err.fault : 'motor' })
   }
 }

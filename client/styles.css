@@ -2854,3 +2854,15 @@ input[type='range'] {
     transform: translateY(36px) scale(0.94);
   }
 }
+
+.pb-detail {
+  font-size: var(--t-s);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pb-detail summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
