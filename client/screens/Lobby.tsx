@@ -9,9 +9,15 @@ import { haptic } from '../engine/haptics'
 import { toast, useStore } from '../state/store'
 import { Avatar } from '../ui/Avatar'
 import { CharacterPreview } from '../ui/CharacterPreview'
+import { GameArt } from '../ui/GameArt'
 import { Icon } from '../ui/icons'
 import { QR } from '../ui/QR'
 import { BottomSheet } from '../ui/Sheet'
+
+const HOW: Record<string, string> = {
+  paintball: 'Se abre la cámara y tu teléfono reconoce a la otra persona. Busquen un lugar con buena luz.',
+  'wall-climbers': 'Se abre la cámara. Pónganse uno al lado del otro, frente a una pared.',
+}
 
 export function Lobby(): ReactElement | null {
   const room = useStore((s) => s.room)
@@ -48,14 +54,24 @@ export function Lobby(): ReactElement | null {
     }
   }
 
+  const alone = room.players.length === 1
+  const open = () => {
+    audio.unlock()
+    audio.play('confirm')
+    send({ t: 'room:calibrate' })
+  }
+
   return (
-    <div className="page">
-      <header className="topbar">
+    <div className="page lobby">
+      <header className="lobby__head">
+        <div className="lobby__art">
+          <GameArt id={game.id} />
+        </div>
         <button type="button" className="icon-btn" onClick={leaveRoom} aria-label="Salir de la sala">
           <Icon name="back" />
         </button>
-        <span className="topbar__title">{game.name}</span>
         <span className={`dot dot--${conn === 'online' ? 'go' : conn === 'offline' ? 'stop' : 'warn'}`} title={conn === 'online' ? 'Conectado' : 'Reconectando'} />
+        <h1>{game.name}</h1>
       </header>
 
       <section className="ticket" aria-label="Invitación a la sala">
@@ -79,7 +95,7 @@ export function Lobby(): ReactElement | null {
       <section className="section" aria-labelledby="players-title">
         <div className="section__head">
           <h2 id="players-title" className="section__title">
-            Jugadores
+            Quiénes juegan
           </h2>
           <span className="muted">
             {room.players.length} de {room.maxPlayers}
@@ -90,90 +106,55 @@ export function Lobby(): ReactElement | null {
             const ch = getCharacter(p.characterId)
             return (
               <li key={p.id} className={`player${p.connected ? '' : ' player--offline'}`}>
-                <Avatar avatar={p.avatar} color={p.color} size={40} />
+                <Avatar avatar={p.avatar} color={p.color} size={44} />
                 <div className="player__main">
                   <span className="player__name">
                     {p.name}
                     {p.id === playerId && <span className="muted"> (vos)</span>}
                   </span>
                   <span className="player__meta">
-                    <span style={{ color: ch.accent }}>{ch.name}</span>
-                    {p.connected ? (p.ping ? `, ${p.ping} ms` : '') : ', reconectando'}
+                    {p.connected ? (p.id === room.hostId ? 'Armó la sala' : `Juega con ${ch.name}`) : 'Reconectando'}
                   </span>
                 </div>
-                {p.id === room.hostId && (
-                  <span className="badge badge--warn" title="Anfitrión">
-                    <Icon name="crown" size={14} />
-                  </span>
-                )}
                 {host && p.id !== playerId && (
-                  <button type="button" className="link-btn" style={{ color: 'var(--graphite)', fontSize: 'var(--t-xs)' }} onClick={() => send({ t: 'room:kick', playerId: p.id })}>
+                  <button type="button" className="link-btn" onClick={() => send({ t: 'room:kick', playerId: p.id })}>
                     Sacar
                   </button>
                 )}
               </li>
             )
           })}
+          {alone && (
+            <li>
+              <button type="button" className="player player--empty" onClick={share}>
+                <Icon name="share" size={22} />
+                <span>Mostrá el QR o mandá el enlace: entran directo desde la cámara.</span>
+              </button>
+            </li>
+          )}
         </ul>
-        {room.players.length === 1 && <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Mostrales el QR a tus amigos: lo escanean con la cámara y entran directo.</p>}
       </section>
 
-      <section className="section" aria-labelledby="char-title">
-        <h2 id="char-title" className="section__title">
-          Tu personaje
-        </h2>
-        <div className="character-stage">
-          <CharacterPreview characterId={me?.characterId ?? 'volt'} />
-          <div className="character-stage__label">
-            <b>{getCharacter(me?.characterId ?? 'volt').name}</b>
-            <span className="muted">{getCharacter(me?.characterId ?? 'volt').role}</span>
-          </div>
-        </div>
-        <div className="characters" role="group" aria-label="Personajes">
-          {CHARACTERS.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className="character"
-              aria-pressed={me?.characterId === c.id}
-              onClick={() => {
-                audio.play('tap')
-                haptic('select')
-                send({ t: 'room:character', characterId: c.id })
-              }}
-            >
-              <span style={{ width: 26, height: 26, borderRadius: 8, background: `linear-gradient(135deg, ${c.color}, ${c.accent})` }} />
-              <span className="character__name">{c.name}</span>
-              <span className="character__role">{taken.get(c.id) ? `También ${taken.get(c.id)}` : c.role}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {host ? (
+      {host && (
         <section className="section" aria-labelledby="setup-title">
           <h2 id="setup-title" className="section__title">
-            Partida
+            A qué juegan
           </h2>
-          <div className="field">
-            <span className="field__label">Juego</span>
-            <div className="segmented" role="group" aria-label="Juego">
-              {GAMES.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  aria-pressed={room.gameId === g.id}
-                  disabled={g.status !== 'available'}
-                  title={g.status !== 'available' ? `En desarrollo (fase ${g.phase})` : undefined}
-                  onClick={() => send({ t: 'room:game', gameId: g.id, modeId: g.modes[0].id })}
-                >
-                  {g.short}
-                </button>
-              ))}
-            </div>
+          <div className="picker" role="group" aria-label="Juego">
+            {GAMES.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                aria-pressed={room.gameId === g.id}
+                disabled={g.status !== 'available' || g.maxPlayers < room.players.length}
+                onClick={() => send({ t: 'room:game', gameId: g.id, modeId: g.modes[0].id })}
+              >
+                <GameArt id={g.id} />
+                <span>{g.short}</span>
+              </button>
+            ))}
           </div>
           <div className="field">
-            <span className="field__label">Modo</span>
             <div className="segmented" role="group" aria-label="Modo">
               {game.modes.map((m) => (
                 <button key={m.id} type="button" aria-pressed={room.modeId === m.id} onClick={() => send({ t: 'room:game', gameId: game.id, modeId: m.id })}>
@@ -183,44 +164,71 @@ export function Lobby(): ReactElement | null {
             </div>
             <span className="field__hint">{game.modes.find((m) => m.id === room.modeId)?.description}</span>
           </div>
-          <button
-            type="button"
-            className="btn btn--primary btn--big btn--block"
-            onClick={() => {
-              audio.unlock()
-              audio.play('confirm')
-              send({ t: 'room:calibrate' })
-            }}
-          >
-            {game.free ? 'Abrir la cámara' : 'Preparar la mesa'}
-          </button>
-          <p className="muted" style={{ fontSize: 'var(--t-s)', textAlign: 'center' }}>
+        </section>
+      )}
+
+      {game.id !== 'paintball' && (
+        <section className="section" aria-labelledby="char-title">
+          <h2 id="char-title" className="section__title">
+            Tu personaje
+          </h2>
+          <div className="character-stage">
+            <CharacterPreview characterId={me?.characterId ?? 'volt'} />
+            <div className="character-stage__label">
+              <b>{getCharacter(me?.characterId ?? 'volt').name}</b>
+              <span className="muted">{getCharacter(me?.characterId ?? 'volt').role}</span>
+            </div>
+          </div>
+          <div className="characters" role="group" aria-label="Personajes">
+            {CHARACTERS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="character"
+                aria-pressed={me?.characterId === c.id}
+                onClick={() => {
+                  audio.play('tap')
+                  haptic('select')
+                  send({ t: 'room:character', characterId: c.id })
+                }}
+              >
+                <span style={{ width: 26, height: 26, borderRadius: 8, background: `linear-gradient(135deg, ${c.color}, ${c.accent})` }} />
+                <span className="character__name">{c.name}</span>
+                <span className="character__role">{taken.get(c.id) ? `También ${taken.get(c.id)}` : c.role}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <button type="button" className="btn btn--danger btn--block" onClick={() => (host ? setConfirmClose(true) : leaveRoom())}>
+        {host ? 'Cerrar la sala' : 'Salir de la sala'}
+      </button>
+
+      <div className="lobby__go" aria-live="polite">
+        {host ? (
+          <>
+            <button type="button" className="btn btn--primary btn--big btn--block" onClick={open}>
+              {!game.free ? 'Preparar la mesa' : alone ? 'Abrir la cámara y practicar' : 'Abrir la cámara'}
+            </button>
             {game.free ? (
-              'No hace falta la hoja: tu teléfono reconoce a la otra persona.'
+              <p>{alone ? 'Practicás mientras llega alguien. La sala sigue abierta.' : HOW[game.id]}</p>
             ) : (
-              <>
+              <p>
                 Tené a mano la hoja impresa.{' '}
                 <button type="button" className="link-btn" onClick={() => go('marker')}>
                   Ver la hoja
                 </button>
-              </>
+              </p>
             )}
+          </>
+        ) : (
+          <p className="lobby__wait">
+            <b>Esperando a {room.players.find((p) => p.id === room.hostId)?.name ?? 'quien armó la sala'}</b>
+            <span>{game.free ? HOW[game.id] : 'Cuando prepare la mesa se abre la cámara. Tené a la vista la hoja impresa.'}</span>
           </p>
-          <button type="button" className="btn btn--danger btn--block" onClick={() => setConfirmClose(true)}>
-            Cerrar la sala
-          </button>
-        </section>
-      ) : (
-        <section className="panel" aria-live="polite">
-          <b>Esperando al anfitrión</b>
-          <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-            {game.free ? 'Cuando arranque se va a abrir la cámara. Busquen un lugar con buena luz.' : 'Cuando prepare la mesa se va a abrir la cámara. Mientras, elegí tu personaje y tené a la vista la hoja impresa.'}
-          </p>
-          <button type="button" className="btn btn--danger btn--block" onClick={leaveRoom}>
-            Salir de la sala
-          </button>
-        </section>
-      )}
+        )}
+      </div>
 
       <BottomSheet open={confirmClose} onClose={() => setConfirmClose(false)} label="Cerrar la sala">
         <h2 style={{ fontSize: 'var(--t-l)' }}>¿Cerrar la sala?</h2>

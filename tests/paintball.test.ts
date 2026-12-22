@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getMode, getGame, minPlayers } from '../shared/games'
-import { BOMB, Coverage, KO_MS, PAINT_COUNTDOWN_MS, PAINT_WEAPONS, PART, assignPaint, packSplats, targetId, unpackSplats, type PaintSnapshot } from '../shared/paintball'
+import { BOMB, Coverage, KO_MS, ROUND_COUNT_MS, ROUND_PAUSE_MS, PAINT_COUNTDOWN_MS, PAINT_WEAPONS, PART, assignPaint, packSplats, targetId, unpackSplats, type PaintSnapshot } from '../shared/paintball'
 import { paintballGame } from '../server/games/paintball'
 import { BodyTracker, KP, bodyFrames, dollBody, hitBody, partPoint } from '../client/games/paintball/body'
 
@@ -115,20 +115,41 @@ describe('Paintball: reglas en el servidor', () => {
     s.fire('a', 0, ...HEAD)
     expect(s.snap().players.b.hp).toBe(100)
   })
-  it('el duelo termina por tiempo y a 5 caídas por volteos', () => {
+  it('el duelo termina por tiempo', () => {
     const d = setup()
     d.fire('a', 0, ...CHEST)
     d.step(180_000)
     expect(d.result().lines.find((l: any) => l.playerId === 'a').score).toBe(12)
-    const c = setup('caidas')
-    for (let k = 0; k < 5; k++) {
+  })
+  it('por rondas: cada caída cierra la ronda, hay cuenta regresiva y gana quien llega a tres', () => {
+    const c = setup('rondas')
+    for (let k = 1; k <= 3; k++) {
+      expect(c.snap()).toMatchObject({ round: k, phase: 'play' })
       while (!c.snap().players.b.ko && !c.result()) {
         c.fire('a', 0, ...HEAD)
         c.step(300)
       }
-      c.step(KO_MS + 2100)
+      if (k === 3) break
+      const painted = c.snap().players.b.pct
+      c.step(ROUND_PAUSE_MS)
+      const s = c.snap()
+      expect(s.phase).toBe('count')
+      expect(s.left).toBeGreaterThan(3000)
+      expect(s.players.b).toMatchObject({ hp: 100, ko: 0, pct: painted })
+      // Durante la cuenta no se puede disparar.
+      c.fire('a', 0, ...HEAD)
+      expect(c.snap().players.b.hp).toBe(100)
+      c.step(ROUND_COUNT_MS)
     }
-    expect(c.result().lines[0].stats.volteos).toBe(5)
+    expect(c.result().lines[0]).toMatchObject({ score: 3 })
+  })
+  it('mientras se espera se practica sin reloj ni cuenta', () => {
+    const w = setup('calentar', ['a'])
+    expect(w.snap()).toMatchObject({ phase: 'play', left: -1 })
+    w.step(120_000)
+    expect(w.result()).toBeFalsy()
+    w.fire('a', 0, ...CHEST)
+    expect(w.snap().players[targetId('a')].hp).toBe(88)
   })
   it('la práctica es de una sola persona contra un blanco', () => {
     expect(minPlayers(getGame('paintball')!, 'practica')).toBe(1)

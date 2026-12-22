@@ -1,18 +1,16 @@
 // Interfaz del Paintball: marcador arriba, mira al centro, arsenal y gatillo abajo.
 
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
-import { BOMB, FALLS_TO_WIN, KO_MS, PAINT_WEAPONS, packSplats } from '../../../shared/paintball'
+import { BOMB, KO_MS, ROUNDS_TO_WIN, ROUND_PAUSE_MS, PAINT_WEAPONS, packSplats } from '../../../shared/paintball'
 import type { RoomState } from '../../../shared/types'
-import { getGame, minPlayers } from '../../../shared/games'
-import { send } from '../../app/controller'
 import { audio } from '../../engine/audio'
-import { haptic } from '../../engine/haptics'
 import type { HudProps } from '../index'
 import type { ClientGame } from '../types'
 import { Doll } from './Doll'
 import { saveDolls } from './dolls'
 import type { PaintballGame } from './PaintballGame'
 import { makePoster, sharePoster } from './poster'
+import { Waiting } from '../Waiting'
 import { toast } from '../../state/store'
 
 const GLYPH = [
@@ -36,17 +34,32 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactElement | null {
   const pg = game as PaintballGame
   const hud = useSyncExternalStore(pg.hud.subscribe, pg.hud.get)
-  if (room.phase !== 'playing') return null
+  if (room.phase !== 'playing' && room.phase !== 'calibrating') return null
+  const waiting = room.phase === 'calibrating'
   const { me, foe } = hud
-  const practice = room.modeId === 'practica'
-  const falls = room.modeId === 'caidas'
+  const practice = waiting || room.modeId === 'practica'
+  const falls = room.modeId === 'rondas'
   const tint = { '--mine': hud.myColor, '--theirs': hud.foeColor } as CSSProperties
+
+  if (phase === 'top' && waiting) {
+    const alone = !room.players.some((p) => p.id !== playerId && p.connected)
+    const here = hud.virtual || room.modeId === 'practica' || hud.detector === 'ready'
+    return (
+      <Waiting
+        room={room}
+        playerId={playerId}
+        ready={here}
+        hint={hud.detector === 'failed' ? 'El reconocedor no arrancó' : `Preparando la cámara, ${hud.progress} %. Mientras, practicá`}
+        action={here && !alone && !hud.dummy ? <p className="wait__text">{hud.body ? `Te reconoce a ${pg.foeName}` : `Apuntá a ${pg.foeName} para probar`}</p> : undefined}
+      />
+    )
+  }
 
   if (phase === 'top') {
     return (
       <div className="pb-board glass" style={tint} aria-label="Marcador">
         {hud.phase === 'play' && hud.left >= 0 && <b className={`pb-clock${hud.left <= 10 ? ' is-hot' : ''}`}>{clock(hud.left)}</b>}
-        {falls && <span className="pb-goal">A {FALLS_TO_WIN} caídas</span>}
+        {falls && <span className="pb-goal">A {ROUNDS_TO_WIN} rondas</span>}
         <div className="pb-side pb-side--mine">
           <span>{practice ? 'Puntos' : 'Vos'}</span>
           <b>{falls ? (me?.downs ?? 0) : (me?.score ?? 0)}</b>
@@ -82,17 +95,18 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
         )}
         {count && hud.left > 0 && (
           <div className="pb-count" style={tint}>
-            {!practice && (
+            {!practice && hud.round > 1 && <p className="pb-round">Ronda {hud.round}</p>}
+            {!practice && hud.round === 1 && (
               <div className="pb-vs">
                 <span className="pb-vs__a">{room.players.find((p) => p.id === playerId)?.name ?? 'Vos'}</span>
                 <i>contra</i>
                 <span className="pb-vs__b">{pg.foeName}</span>
               </div>
             )}
-            <div className="countdown" key={hud.left} aria-live="assertive">
+            <b className="big-count" key={hud.left} aria-live="assertive">
               {hud.left}
-            </div>
-            <p>{practice ? 'Preparate' : 'Alejate de tu rival'}</p>
+            </b>
+            <p>{practice ? 'Preparate' : hud.round > 1 ? 'Separense: vida y balas completas' : 'Alejate de tu rival'}</p>
           </div>
         )}
         {hud.ko > 0 && (
@@ -101,13 +115,13 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
             <span className="pb-ko__n" key={hud.ko}>
               {hud.ko}
             </span>
-            <span>Tu pintura queda. Volvés con la vida llena.</span>
+            <span>{falls ? 'Perdiste la ronda. Ya arranca la que sigue.' : 'Tu pintura queda. Volvés con la vida llena.'}</span>
             <div className="pb-ko__bar">
-              <i style={{ animationDuration: `${KO_MS}ms` }} />
+              <i style={{ animationDuration: `${falls ? ROUND_PAUSE_MS : KO_MS}ms` }} />
             </div>
           </div>
         )}
-        {!count && !hud.ko && !hud.body && !hud.virtual && !hud.selfie && <p className="pb-hint glass">Buscá a {practice ? 'alguien' : pg.foeName} con la cámara</p>}
+        {!count && !hud.ko && !hud.body && !hud.virtual && !hud.selfie && hud.me && <p className="pb-hint glass">{hud.dummy ? 'El muñeco está por acá: girá para encontrarlo' : `Buscá a ${pg.foeName} con la cámara`}</p>}
         {hud.notice && !hud.ko && (
           <p key={hud.notice.id} className={`pb-notice pb-notice--${hud.notice.tone}`} role="status">
             {hud.notice.text}
@@ -122,7 +136,7 @@ export function PaintballHud({ game, room, playerId, phase }: HudProps): ReactEl
     <div className="pb-bottom" style={tint}>
       <div className="pb-left">
         {!practice && <MyDoll pg={pg} rev={hud.paintRev} id={playerId} hp={me?.hp ?? 0} />}
-        {!hud.virtual && (
+        {!hud.dummy && !waiting && (
           <button type="button" className="btn btn--small pb-flip" onClick={() => void pg.flip()} aria-pressed={hud.selfie}>
             {hud.selfie ? 'Volver a jugar' : 'Verme'}
           </button>
@@ -186,18 +200,10 @@ const FAULT = {
   motor: ['No arrancó el reconocedor', 'Tocá Reintentar. Si sigue igual, cerrá otras aplicaciones, volvé a entrar y mandá una captura del detalle.'],
 } as const
 
-/** Preparación: cargar el reconocedor y comprobar que ve a la otra persona. */
+/** Mientras se espera: práctica con las mismas armas, o qué hacer si falló el reconocedor. */
 export function PaintballReady({ game, room, playerId }: { game: ClientGame; room: RoomState; playerId: string }): ReactElement {
   const pg = game as PaintballGame
   const hud = useSyncExternalStore(pg.hud.subscribe, pg.hud.get)
-  const host = room.hostId === playerId
-  const me = room.players.find((p) => p.id === playerId)
-  const practice = room.modeId === 'practica'
-  const here = hud.virtual || hud.detector === 'ready'
-  const others = room.players.filter((p) => p.id !== playerId && p.connected)
-  const enough = room.players.filter((p) => p.connected).length >= minPlayers(getGame(room.gameId)!, room.modeId)
-  const waiting = practice ? undefined : others.find((p) => !p.ready || !p.aligned)
-  const ready = !!me?.ready
   if (hud.detector === 'failed' && !hud.virtual) {
     return (
       <div className="glass calib" role="alert">
@@ -219,58 +225,10 @@ export function PaintballReady({ game, room, playerId }: { game: ClientGame; roo
     )
   }
   return (
-    <div className="glass calib">
-      <p className="calib__title">{!here ? 'Preparando el reconocedor' : hud.virtual ? 'Práctica con el muñeco' : hud.body ? 'Te reconoce a la otra persona' : 'Apuntá a la otra persona'}</p>
-      {!here ? (
-        <>
-          <div className="pb-load" role="progressbar" aria-valuenow={hud.progress} aria-valuemin={0} aria-valuemax={100} aria-label="Descarga del reconocedor">
-            <i style={{ width: `${Math.max(4, hud.progress)}%` }} />
-          </div>
-          <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Es una descarga de unos 20 MB, solo la primera vez.</p>
-        </>
-      ) : (
-        <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-          {hud.virtual
-            ? 'Arrastrá para mirar alrededor. Tocá la pantalla o el botón redondo para disparar.'
-            : hud.body
-              ? 'La silueta verde es lo que ve el teléfono. Tocá la pantalla para disparar; en la cabeza vale doble.'
-              : 'Que se vea de la cabeza a la cintura, a dos o tres metros y con buena luz.'}
-        </p>
-      )}
-      <p className="pb-care">Mirá por dónde caminás: nada de correr por escaleras.</p>
-      {host ? (
-        <>
-          <button
-            type="button"
-            className="btn btn--go btn--block"
-            disabled={!here || !enough || !!waiting}
-            onClick={() => {
-              audio.unlock()
-              audio.play('confirm')
-              send({ t: 'room:start' })
-            }}
-          >
-            Empezar partida
-          </button>
-          {!enough && <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Falta la otra persona. Volvé a la sala para mostrarle el QR.</p>}
-          {enough && waiting && <p className="muted" style={{ fontSize: 'var(--t-s)' }}>Esperando a {waiting.name}.</p>}
-        </>
-      ) : (
-        <button
-          type="button"
-          className={`btn btn--block ${ready ? 'btn--ghost' : 'btn--go'}`}
-          disabled={!here}
-          onClick={() => {
-            audio.unlock()
-            audio.play(ready ? 'back' : 'ready')
-            haptic('select')
-            send({ t: 'room:ready', ready: !ready })
-          }}
-        >
-          {ready ? 'Todavía no' : 'Estoy listo'}
-        </button>
-      )}
-    </div>
+    <>
+      {hud.me && !hud.me.score && <p className="cl-tip glass">{hud.virtual ? 'Arrastrá para mirar. Tocá la pantalla para disparar.' : 'Apuntá y tocá la pantalla para disparar. En la cabeza vale doble.'}</p>}
+      <PaintballHud game={game} room={room} playerId={playerId} phase="bottom" />
+    </>
   )
 }
 
@@ -291,7 +249,7 @@ export function PaintballResults({ game, room }: { game: ClientGame; room: RoomS
       const tie = sorted[0].score === sorted[1].score
       const blob = await makePoster(
         tie ? '¡Empate!' : `Ganó ${sorted[0].name}`,
-        room.modeId === 'caidas' ? 'derribos' : 'puntos',
+        room.modeId === 'rondas' ? 'rondas' : 'puntos',
         sorted.map((l) => ({ name: l.name, color: colorOf(l.playerId), score: l.score, pct: l.stats.pintado ?? 0, splats: pg.splats.get(l.playerId) ?? [] })),
         pg.colors,
       )

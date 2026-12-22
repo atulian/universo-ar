@@ -43,7 +43,7 @@ export async function makePoster(title: string, unit: string, people: PosterPers
     do g.font = `${weight} ${s}px "${font}", system-ui, sans-serif`
     while (g.measureText(text).width > max && (s -= 4) > 20)
   }
-  fit(title, 104, W - 120, 'Unbounded Variable', 800)
+  fit(title, 104, W - 120, 'Bagel Fat One', 400)
   g.shadowColor = 'rgba(12,8,36,0.7)'
   g.shadowBlur = 26
   g.fillText(title, W / 2, 175)
@@ -64,7 +64,7 @@ export async function makePoster(title: string, unit: string, people: PosterPers
     fit(p.name, 54, 390, 'Rubik Variable', 700)
     g.fillText(p.name, x + 220, 950)
     g.fillStyle = p.color
-    fit(String(p.score), 84, 390, 'Unbounded Variable', 800)
+    fit(String(p.score), 84, 390, 'Bagel Fat One', 400)
     g.fillText(String(p.score), x + 220, 1040)
     g.fillStyle = '#c9cfee'
     g.font = '500 32px "Rubik Variable", system-ui, sans-serif'

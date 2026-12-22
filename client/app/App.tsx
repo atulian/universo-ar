@@ -65,10 +65,13 @@ export function App(): ReactElement {
   })()
 
   const fullscreen = screen === 'game' || screen === 'ar'
+  useEffect(() => {
+    document.body.classList.toggle('site', !fullscreen)
+  }, [fullscreen])
   const showNav = !fullscreen && !inRoom && screen !== 'join'
 
   return (
-    <div className="app">
+    <div className={fullscreen ? 'app' : 'app app--site'}>
       {view}
       {showNav && (
         <nav className="nav" aria-label="Principal">

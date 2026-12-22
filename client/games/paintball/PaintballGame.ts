@@ -16,6 +16,8 @@ import {
 import { audio } from '../../engine/audio'
 import { haptic } from '../../engine/haptics'
 import { HudStore, type ClientGame, type FreeHost, type GameContext, type PointerInput } from '../types'
+import { paintballGame } from '../../../server/games/paintball'
+import { LocalMatch } from '../warmup'
 import { BodyTracker, KP_COUNT, bodyFrames, bodyPath, hitBody, partPoint, type Body, type BodyFrames, type BodyHit } from './body'
 import { Droplets, PaintCurtain, ScreenPaint, drawSplats, setBaseScale, type PlacedSplat } from './paint'
 import type { PoseSource } from './PoseSource'
@@ -33,6 +35,10 @@ export interface PaintHud {
   onTarget: boolean
   selfie: boolean
   virtual: boolean
+  /** Practicando mientras se espera; `dummy` = el blanco es el muñeco. */
+  warm: boolean
+  dummy: boolean
+  round: number
   phase: 'count' | 'play'
   left: number
   me: PaintPlayerSnap | null
@@ -91,6 +97,7 @@ export class PaintballGame implements ClientGame {
   private curtain = new PaintCurtain()
   private turn = { x: 0, y: 0 }
   private wasPlaying = false
+  private match: LocalMatch | null = null
   private snap: PaintSnapshot | null = null
   private snapAt = 0
   private ammo = PAINT_WEAPONS.map((w) => w.mag)
@@ -122,6 +129,9 @@ export class PaintballGame implements ClientGame {
       onTarget: false,
       selfie: false,
       virtual: false,
+      warm: false,
+      dummy: false,
+      round: 1,
       phase: 'count',
       left: 0,
       me: null,
@@ -138,7 +148,7 @@ export class PaintballGame implements ClientGame {
       notice: null,
       paintRev: 0,
     })
-    this.free.setReady(() => this.free.view() === 'virtual' || this.hud.state.detector === 'ready')
+    this.free.setReady(() => this.free.view() === 'virtual' || this.ctx.room()?.modeId === 'practica' || this.hud.state.detector === 'ready')
     this.view = new ViewModel(this.hud.state.myColor)
     window.addEventListener('devicemotion', this.onMotion)
     ctx.engine.area.add(this.view.root)
@@ -156,8 +166,56 @@ export class PaintballGame implements ClientGame {
 
   // ───────────── Quién es quién ─────────────
 
+  /** Solo contra el muñeco: modo práctica o mientras se espera a la otra persona. */
   private get practice(): boolean {
-    return this.ctx.room()?.modeId === 'practica'
+    return !!this.match || this.ctx.room()?.modeId === 'practica'
+  }
+
+  /** El blanco es el muñeco; si ya hay alguien más en la sala, se practica con esa persona. */
+  private get dummy(): boolean {
+    if (this.free.view() === 'virtual') return true
+    const room = this.ctx.room()
+    if (room?.modeId === 'practica') return true
+    return !!this.match && !room?.players.some((p) => p.id !== this.ctx.playerId && p.connected)
+  }
+
+  private get active(): boolean {
+    return !!this.match || this.ctx.room()?.phase === 'playing'
+  }
+
+  /** Mientras la sala espera corre una práctica en este teléfono; al empezar se borra todo. */
+  private syncMatch(): void {
+    const room = this.ctx.room()
+    if (!room) return
+    const want = room.phase === 'calibrating' && this.free.view() !== 'none'
+    if (want && !this.match) {
+      this.wipe()
+      this.match = new LocalMatch(
+        paintballGame,
+        'calentar',
+        () => this.ctx.room().players.filter((p) => p.id === this.ctx.playerId),
+        (_t, s) => this.apply(s as PaintSnapshot),
+        (_t, e) => this.handle(e),
+      )
+    } else if (!want && this.match) {
+      this.match.close()
+      this.match = null
+      this.wipe()
+    }
+    this.match?.update()
+    this.hud.set({ warm: !!this.match, dummy: this.dummy })
+  }
+
+  private wipe(): void {
+    this.snap = null
+    this.splats.clear()
+    this.pending = []
+    this.impacts = []
+    this.ammo = PAINT_WEAPONS.map((w) => w.mag)
+    this.localReload = 0
+    this.lastBeep = -1
+    this.trigger = false
+    this.hud.set({ paintRev: this.hud.state.paintRev + 1, notice: null, mark: null, ko: 0, me: null, foe: null, phase: 'count', left: 0, bomb: 0 })
   }
 
   get foeId(): string {
@@ -171,14 +229,18 @@ export class PaintballGame implements ClientGame {
   }
 
   get foeName(): string {
-    if (this.practice) return this.free.view() === 'virtual' ? 'Muñeco' : 'Blanco'
-    return this.ctx.room()?.players.find((p) => p.id === this.foeId)?.name ?? 'Rival'
+    if (this.dummy) return 'Muñeco'
+    return this.ctx.room()?.players.find((p) => (this.match ? p.id !== this.ctx.playerId : p.id === this.foeId))?.name ?? 'tu rival'
   }
 
   // ───────────── Red ─────────────
 
   onSnapshot(_t: number, state: unknown): void {
-    const s = state as PaintSnapshot
+    this.syncMatch()
+    if (!this.match) this.apply(state as PaintSnapshot)
+  }
+
+  private apply(s: PaintSnapshot): void {
     if (!s?.players) return
     this.snap = s
     const now = performance.now()
@@ -194,6 +256,7 @@ export class PaintballGame implements ClientGame {
     this.view?.setColor(myColor)
     this.hud.set({
       phase: s.phase,
+      round: s.round,
       me,
       foe,
       myColor,
@@ -228,6 +291,11 @@ export class PaintballGame implements ClientGame {
   }
 
   onEvent(_t: number, e: GameEvent): void {
+    this.syncMatch()
+    if (!this.match) this.handle(e)
+  }
+
+  private handle(e: GameEvent): void {
     const me = this.ctx.playerId
     if (e.k === 'countdown') {
       this.splats.clear()
@@ -239,6 +307,17 @@ export class PaintballGame implements ClientGame {
       this.target?.setDown(false)
       this.curtain.clear()
       this.hud.set({ paintRev: this.hud.state.paintRev + 1, notice: null, mark: null, ko: 0 })
+      return
+    }
+    if (e.k === 'round') {
+      // Ronda nueva: vida, balas y telón limpios. Las manchas quedan.
+      this.ammo = PAINT_WEAPONS.map((w) => w.mag)
+      this.localReload = 0
+      this.lastBeep = -1
+      this.curtain.open(performance.now())
+      this.hud.set({ ko: 0, notice: null, mark: null })
+      audio.play('wave')
+      haptic('warning')
       return
     }
     if (e.k === 'pshot') {
@@ -403,11 +482,13 @@ export class PaintballGame implements ClientGame {
   }
 
   private send(a: string, data: number[]): void {
-    this.ctx.send({ k: 'action', a, data } as GameInput)
+    const input = { k: 'action', a, data } as GameInput
+    if (this.match) this.match.send(this.ctx.playerId, input)
+    else this.ctx.send(input)
   }
 
   private canAct(): boolean {
-    return this.ctx.room()?.phase === 'playing' && this.snap?.phase === 'play' && !this.hud.state.ko && !this.hud.state.selfie
+    return this.active && this.snap?.phase === 'play' && !this.hud.state.ko && !this.hud.state.selfie
   }
 
   private fire(w = this.hud.state.weapon): void {
@@ -545,20 +626,21 @@ export class PaintballGame implements ClientGame {
     const virtual = view === 'virtual'
     const canvas = this.ctx.engine.canvas
     // Con cámara la pintura va detrás del arma; sin cámara, delante del muñeco.
-    const before = virtual ? canvas.nextSibling : canvas
+    const before = this.dummy ? canvas.nextSibling : canvas
     if (view !== 'none' && (this.overlay.parentNode !== canvas.parentNode || this.overlay.nextSibling !== before)) {
       if (this.overlay !== before) canvas.parentNode?.insertBefore(this.overlay, before)
     }
-    if (virtual && !this.target) {
+    const dummy = this.dummy && view !== 'none'
+    if (dummy && !this.target) {
       this.target = new PracticeTarget()
       this.ctx.engine.area.add(this.target.root)
-    } else if (!virtual && this.target) {
+    } else if (!dummy && this.target) {
       this.target.dispose()
       this.target = null
       this.ctx.engine.camera.matrix.identity()
       this.ctx.engine.camera.updateMatrixWorld(true)
     }
-    if (view === 'ar') {
+    if (view === 'ar' && this.ctx.room().modeId !== 'practica') {
       void this.loadDetector()
       if (this.pose && !this.flipping && this.poseVideo !== this.free.video) {
         this.poseVideo = this.free.video
@@ -576,6 +658,7 @@ export class PaintballGame implements ClientGame {
     if (!this.ctx.room()) return
     const now = performance.now()
     const engine = this.ctx.engine
+    this.syncMatch()
     this.syncView()
     const w = engine.canvas.clientWidth
     const h = engine.canvas.clientHeight
@@ -586,8 +669,9 @@ export class PaintballGame implements ClientGame {
       this.overlay.height = Math.round(h * k)
     }
     const st = this.hud.state
-    const playing = this.ctx.room().phase === 'playing'
-    if (this.target) this.target.update(dt, engine.camera, playing && this.snap?.phase === 'play')
+    const playing = this.active
+    const ar = this.free.view() === 'ar'
+    if (this.target) this.target.update(dt, engine.camera, playing && this.snap?.phase === 'play', ar, ar ? this.free.gyro() : null)
     const body: Body | null = this.target ? this.target.screenBody(engine.camera, w, h) : this.tracker.get(now)
     const mirror = this.free.view() === 'ar' && this.free.facing() === 'user'
     this.frames = body ? bodyFrames(body, mirror) : null
@@ -619,7 +703,7 @@ export class PaintballGame implements ClientGame {
     this.turn.x *= 0.9
     this.turn.y *= 0.9
     if (this.wasPlaying && this.ctx.room().phase === 'results') this.finale(now)
-    this.wasPlaying = playing
+    this.wasPlaying = this.ctx.room().phase === 'playing'
     this.impacts = this.impacts.filter((im) => {
       if (now < im.at) return true
       this.land(im, now)
@@ -653,7 +737,7 @@ export class PaintballGame implements ClientGame {
       const path = bodyPath(f)
       const who = st.selfie ? this.ctx.playerId : this.foeId
       const info = st.selfie ? st.me : st.foe
-      if (phase === 'calibrating') {
+      if (phase === 'calibrating' && !this.target) {
         // Al preparar: se ve la silueta que reconoce el teléfono.
         g.fillStyle = 'rgba(141,255,42,0.22)'
         g.fill(path)
@@ -662,7 +746,7 @@ export class PaintballGame implements ClientGame {
         g.stroke(path)
       }
       drawSplats(g, f, this.splats.get(who) ?? [], this.colors, now, path)
-      if (phase === 'playing' && info && !st.selfie) {
+      if (this.active && info && !st.selfie) {
         if (info.sh) {
           g.fillStyle = `rgba(127,243,255,${0.16 + 0.08 * Math.sin(now / 90)})`
           g.fill(path)
@@ -714,6 +798,7 @@ export class PaintballGame implements ClientGame {
 
   dispose(): void {
     this.disposed = true
+    this.match?.close()
     window.removeEventListener('devicemotion', this.onMotion)
     this.pose?.dispose()
     this.view?.dispose()

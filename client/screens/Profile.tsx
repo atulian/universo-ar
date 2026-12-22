@@ -57,7 +57,7 @@ export function Profile(): ReactElement {
         <div className="avatar-grid" role="group" aria-label="Emblemas">
           {AVATARS.map((a) => (
             <button key={a} type="button" aria-pressed={avatar === a} aria-label={a} onClick={() => setAvatar(a)}>
-              <Avatar avatar={a} color={avatar === a ? color : '#33387a'} size={48} />
+              <Avatar avatar={a} color={avatar === a ? color : '#8fa0ff'} size={48} />
             </button>
           ))}
         </div>

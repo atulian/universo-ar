@@ -299,6 +299,14 @@ export class Engine {
     this.camera.updateMatrixWorld(true)
   }
 
+  private zoom = { k: 1, x: 0, y: 0 }
+
+  /** Acercamiento de toda la imagen (en píxeles CSS). El video se agranda igual por fuera. */
+  setZoom(k: number, x: number, y: number): void {
+    this.zoom = { k, x, y }
+    this.updateProjection()
+  }
+
   private updateProjection(): void {
     const w = this.canvas.clientWidth || 1
     const h = this.canvas.clientHeight || 1
@@ -312,8 +320,11 @@ export class Engine {
     } else {
       this.camera.fov = this.mode === 'free' ? 58 : 50
     }
+    const z = this.zoom
+    if (z.k > 1.001) this.camera.setViewOffset(w, h, z.x, z.y, w / z.k, h / z.k)
+    else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
-    this.fx.setViewport(h * this.pixelRatio, this.camera.fov)
+    this.fx.setViewport(h * this.pixelRatio * z.k, this.camera.fov)
   }
 
   resize(): void {

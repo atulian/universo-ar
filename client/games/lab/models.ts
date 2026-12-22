@@ -241,7 +241,7 @@ export function crate(): Animated {
       ctx.fill()
     }
     ctx.fillStyle = '#c9d3ff'
-    ctx.font = '700 40px "Unbounded Variable", sans-serif'
+    ctx.font = '400 44px "Bagel Fat One", sans-serif'
     ctx.textAlign = 'center'
     ctx.fillText('UAR', 128, 120)
   })

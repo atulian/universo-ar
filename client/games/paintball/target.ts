@@ -12,6 +12,8 @@ import {
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
+  Quaternion,
+  ShadowMaterial,
   SRGBColorSpace,
   Vector3,
   type AnimationAction,
@@ -26,6 +28,10 @@ const EYE = 1.5
 
 export class PracticeTarget {
   readonly root = new Group()
+  /** Galpón de práctica; con la cámara prendida se esconde y queda solo el muñeco. */
+  private place = new Group()
+  private ground: Mesh
+  private yaw0: number | null = null
   yaw = 0
   pitch = -0.08
   private body = new Group()
@@ -46,7 +52,10 @@ export class PracticeTarget {
 
   constructor() {
     this.room()
-    this.root.add(this.body)
+    this.ground = new Mesh(new PlaneGeometry(12, 12), new ShadowMaterial({ opacity: 0.35 }))
+    this.ground.rotation.x = -Math.PI / 2
+    this.ground.receiveShadow = true
+    this.root.add(this.place, this.ground, this.body)
     void humanModel('nimbus', '#e8ecf5')
       .then((inst) => {
         if (this.disposed) return
@@ -72,10 +81,10 @@ export class PracticeTarget {
       m.position.set(x, h / 2, z)
       m.rotation.y = ry
       m.castShadow = m.receiveShadow = true
-      this.root.add(m)
+      this.place.add(m)
       return m
     }
-    this.root.add(floor, grid)
+    this.place.add(floor, grid)
     add(16, 9, 0.2, 0, -7.6, '#5a4a9c')
     add(0.2, 9, 16, -7.6, 0, '#46408a')
     add(0.2, 9, 16, 7.6, 0, '#46408a')
@@ -96,7 +105,7 @@ export class PracticeTarget {
       const m = new Mesh(new PlaneGeometry(r * 2, r * 2), new MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.35 }))
       m.position.set(x, y, -7.44)
       m.receiveShadow = true
-      this.root.add(m)
+      this.place.add(m)
     })
     // Cajas y conos al fondo: nunca tapan al muñeco.
     add(1.1, 1.1, 1.1, -2.7, -6.7, '#c98a3c', 0.2)
@@ -154,9 +163,19 @@ export class PracticeTarget {
     if (Math.random() < 0.3) this.wait = 0
   }
 
-  update(dt: number, camera: PerspectiveCamera, moving: boolean): void {
-    camera.matrix.makeRotationY(this.yaw)
-    camera.matrix.multiply(new Group().matrix.makeRotationX(this.pitch))
+  /** `ar`: con la cámara de fondo; `gyro` es hacia dónde apunta el teléfono, si se sabe. */
+  update(dt: number, camera: PerspectiveCamera, moving: boolean, ar = false, gyro: Quaternion | null = null): void {
+    this.place.visible = !ar
+    this.ground.visible = ar
+    if (gyro) {
+      const f = new Vector3(0, 0, -1).applyQuaternion(gyro)
+      // El muñeco aparece adelante, mire para donde mire la persona al empezar.
+      this.yaw0 ??= Math.atan2(-f.x, -f.z)
+      camera.matrix.makeRotationFromQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -this.yaw0).multiply(gyro))
+    } else {
+      camera.matrix.makeRotationY(ar ? 0 : this.yaw)
+      camera.matrix.multiply(new Group().matrix.makeRotationX(this.pitch))
+    }
     camera.matrix.setPosition(0, EYE, 0)
     camera.updateMatrixWorld(true)
     if (!this.down) {

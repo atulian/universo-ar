@@ -10,6 +10,7 @@ import { GameArt } from '../ui/GameArt'
 import { Icon } from '../ui/icons'
 
 const BOARDS: { gameId: string; modeId: string; title: string; empty: string }[] = [
+  { gameId: 'wall-climbers', modeId: 'coop', title: 'Wall Climbers: en equipo', empty: 'Todavía nadie entró en la tabla. Armen el primer mapa y trepen.' },
   { gameId: 'zombie-table-defense', modeId: 'coop', title: 'Zombie Table Defense: cooperativo', empty: 'Todavía nadie entró en la tabla. Defiendan la ciudad y ocupen el primer puesto.' },
   { gameId: 'zombie-table-defense', modeId: 'versus', title: 'Zombie Table Defense: competitivo', empty: 'Todavía nadie entró en la tabla. Jugá una partida competitiva.' },
   { gameId: 'lab', modeId: 'orbs', title: 'Laboratorio AR: caza de orbes', empty: 'Todavía nadie entró en la tabla. Jugá una caza de orbes y ocupá el primer puesto.' },

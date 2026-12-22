@@ -2,6 +2,7 @@
 
 import type { GameEvent, GameInput } from '../../shared/protocol'
 import type { Calibration, Quat, RoomState, Vec3 } from '../../shared/types'
+import type { Quaternion } from 'three'
 import type { Engine } from '../engine/Engine'
 
 /** Cámara libre: para los juegos que no usan la hoja. */
@@ -10,6 +11,9 @@ export interface FreeHost {
   view(): 'none' | 'ar' | 'virtual'
   facing(): 'environment' | 'user'
   flip(): Promise<void>
+  /** Hacia dónde apunta el teléfono (null si no hay giroscopio o falta el permiso). */
+  gyro(): Quaternion | null
+  askGyro(): Promise<boolean>
   /** El juego dice cuándo este teléfono ya puede jugar. */
   setReady(fn: () => boolean): void
 }

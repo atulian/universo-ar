@@ -20,10 +20,13 @@ const STAT_LABEL: Record<string, string> = {
   volteos: 'Caídas del rival',
   cabezas: 'A la cabeza',
   pintado: 'Con pintura',
+  llegadas: 'Llegó arriba',
+  tropiezos: 'Tropiezos',
+  trampas: 'Cayeron en sus trampas',
 }
 
 /** Datos que se muestran por jugador (el resto queda para las estadísticas del perfil). */
-const HIDDEN_STATS = new Set(['oleada', 'pintado'])
+const HIDDEN_STATS = new Set(['oleada', 'pintado', 'niveles'])
 
 export function ResultsPanel({ room, children }: { room: RoomState; children?: ReactNode }): ReactElement {
   const playerId = useStore((s) => s.playerId)
@@ -35,14 +38,18 @@ export function ResultsPanel({ room, children }: { room: RoomState; children?: R
   const timed = (mode?.duration ?? 0) > 0
   const versus = room.modeId === 'versus'
   const survival = res?.outcome === 'victory' || res?.outcome === 'defeat'
-  const ranked = timed || versus || room.modeId === 'caidas'
+  const ranked = timed || versus || room.modeId === 'rondas' || room.modeId === 'race'
   const winner = ranked && lines.length > 1 && lines[0].score > (lines[1]?.score ?? -1) ? lines[0] : null
   const wave = lines[0]?.stats.oleada ?? 0
   const winnerName = winner ? (winner.playerId === playerId ? 'vos' : (room.players.find((p) => p.id === winner.playerId)?.name ?? 'otro jugador')) : ''
   let title: string
   let sub = ''
   if (!res) title = 'Fin de la partida'
-  else if (survival) {
+  else if (room.gameId === 'wall-climbers' && survival) {
+    const n = lines[0]?.stats.niveles ?? 0
+    title = res.outcome === 'victory' ? '¡Salieron por arriba!' : 'Los alcanzó la marea'
+    sub = res.outcome === 'victory' ? `Treparon los ${n} niveles.` : n ? `Pasaron ${n} ${n === 1 ? 'nivel' : 'niveles'}. Con una tabla más llegaban.` : 'No pasaron el primer nivel. Prueben con más apoyos seguidos.'
+  } else if (survival) {
     title = res.outcome === 'victory' ? '¡Sobrevivieron!' : 'La ciudad cayó'
     sub =
       res.outcome === 'victory'
@@ -57,7 +64,7 @@ export function ResultsPanel({ room, children }: { room: RoomState; children?: R
   return (
     <div className="glass results" role="dialog" aria-label="Resultados">
       <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-        {gameInfo?.name}, ronda {room.round}
+        {gameInfo?.name}, {mode?.name.toLowerCase()}
       </p>
       <h2 className="results__title">{title}</h2>
       {sub && <p style={{ color: 'var(--paper-dim)', marginTop: -6, fontSize: 'var(--t-s)' }}>{sub}</p>}

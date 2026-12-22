@@ -7,7 +7,6 @@ import {
   BOMB,
   BOMB_CHARGE,
   Coverage,
-  FALLS_TO_WIN,
   KO_MS,
   KO_POINTS,
   MAX_SPLATS,
@@ -16,6 +15,9 @@ import {
   PAINT_WEAPONS,
   PART,
   PART_COUNT,
+  ROUNDS_TO_WIN,
+  ROUND_COUNT_MS,
+  ROUND_PAUSE_MS,
   SHIELD_MS,
   assignPaint,
   packSplats,
@@ -62,13 +64,19 @@ class PaintballGame implements ServerGame {
   private ticks = 0
   private ended = false
   private readonly practice: boolean
-  private readonly toFalls: boolean
+  private round = 1
+  /** Cuándo arranca la cuenta de la próxima ronda (0 = se está jugando). */
+  private nextRoundAt = 0
+  private readonly warm: boolean
+  private readonly rounds: boolean
   private readonly duration: number
 
   constructor(private ctx: GameContext) {
-    this.practice = ctx.modeId === 'practica'
-    this.toFalls = ctx.modeId === 'caidas'
-    this.duration = getMode(getGame('paintball')!, ctx.modeId).duration * 1000
+    // 'calentar' = práctica sin reloj en el propio teléfono mientras se espera a la otra persona.
+    this.warm = ctx.modeId === 'calentar'
+    this.practice = this.warm || ctx.modeId === 'practica'
+    this.rounds = ctx.modeId === 'rondas'
+    this.duration = this.warm ? 0 : getMode(getGame('paintball')!, ctx.modeId).duration * 1000
   }
 
   start(): void {
@@ -80,8 +88,9 @@ class PaintballGame implements ServerGame {
       this.add(id)
       if (this.practice) this.add(targetId(id))
     }
-    this.startAt = this.ctx.now() + PAINT_COUNTDOWN_MS
-    this.ctx.emit({ k: 'countdown', ms: PAINT_COUNTDOWN_MS })
+    const wait = this.warm ? 0 : PAINT_COUNTDOWN_MS
+    this.startAt = this.ctx.now() + wait
+    this.ctx.emit({ k: 'countdown', ms: wait })
   }
 
   private add(id: string): void {
@@ -125,7 +134,7 @@ class PaintballGame implements ServerGame {
     if (input.k !== 'action' || this.ended) return
     const me = this.fighters.get(pid)
     const now = this.ctx.now()
-    if (!me || !this.order.includes(pid) || now < this.startAt || me.koUntil) return
+    if (!me || !this.order.includes(pid) || now < this.startAt || this.nextRoundAt || me.koUntil) return
     const data = Array.isArray(input.data) ? input.data : []
     if (input.a === 'reload') this.reload(me, Number(data[0]), now)
     else if (input.a === 'fire') this.fire(me, data, now)
@@ -209,13 +218,35 @@ class PaintballGame implements ServerGame {
     by.score += KO_POINTS
     foe.koUntil = now + (this.practice ? 1800 : KO_MS)
     foe.reloadUntil = 0
-    if (this.toFalls && by.downs >= FALLS_TO_WIN) this.finish()
+    if (!this.rounds) return
+    if (by.downs >= ROUNDS_TO_WIN) this.finish()
+    else {
+      this.nextRoundAt = now + ROUND_PAUSE_MS
+      foe.koUntil = this.nextRoundAt
+    }
+  }
+
+  /** Los dos vuelven con todo; la pintura y la carga de la bomba quedan. */
+  private nextRound(now: number): void {
+    this.nextRoundAt = 0
+    this.round++
+    this.startAt = now + ROUND_COUNT_MS
+    for (const f of this.fighters.values()) {
+      f.hp = PAINT_HP
+      f.koUntil = f.shieldUntil = f.reloadUntil = 0
+      f.ammo = PAINT_WEAPONS.map((w) => w.mag)
+    }
+    this.ctx.emit({ k: 'round', n: this.round, ms: ROUND_COUNT_MS })
   }
 
   tick(): void {
     if (this.ended) return
     this.ticks++
     const now = this.ctx.now()
+    if (this.nextRoundAt) {
+      if (now >= this.nextRoundAt) this.nextRound(now)
+      return
+    }
     for (const f of this.fighters.values()) {
       if (f.koUntil && now >= f.koUntil) {
         f.koUntil = 0
@@ -248,7 +279,7 @@ class PaintballGame implements ServerGame {
         precision: f.shots ? Math.round((f.hits / f.shots) * 100) : 0,
       }
       if (!this.practice) stats.pintado = f.cover.percent()
-      return { playerId: id, name: p?.name ?? 'Jugador', color: p?.color ?? '#ffffff', score: this.toFalls ? f.downs : f.score, stats }
+      return { playerId: id, name: p?.name ?? 'Jugador', color: p?.color ?? '#ffffff', score: this.rounds ? f.downs : f.score, stats }
     })
     this.ctx.end({ outcome: 'finished', teamScore: lines.reduce((a, l) => a + l.score, 0), lines })
   }
@@ -273,6 +304,7 @@ class PaintballGame implements ServerGame {
     }
     const counting = now < this.startAt
     const snap: PaintSnapshot = {
+      round: this.round,
       phase: counting ? 'count' : 'play',
       left: counting ? this.startAt - now : this.duration ? Math.max(0, this.startAt + this.duration - now) : -1,
       ord: this.order,

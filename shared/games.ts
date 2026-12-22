@@ -104,9 +104,9 @@ export const GAMES: GameInfo[] = [
     minPlayers: 2,
     maxPlayers: 2,
     modes: [
+      { id: 'rondas', name: 'Por rondas', description: '1 contra 1. Cada ronda arranca con cuenta regresiva y gana quien llega a tres.', duration: 0 },
       { id: 'duelo', name: 'Duelo', description: '3 minutos, 1 contra 1. Gana quien suma más puntos.', duration: 180 },
-      { id: 'caidas', name: 'A 5 caídas', description: '1 contra 1 sin reloj. Gana quien voltea cinco veces al otro.', duration: 0 },
-      { id: 'practica', name: 'Práctica', description: '60 segundos para vos solo: pintá a quien tengas cerca o a un muñeco virtual.', duration: 60, minPlayers: 1, virtual: true },
+      { id: 'practica', name: 'Práctica', description: '60 segundos para vos solo contra un muñeco virtual.', duration: 60, minPlayers: 1, virtual: true },
     ],
     status: 'available',
     phase: 3,
@@ -118,22 +118,23 @@ export const GAMES: GameInfo[] = [
     id: 'wall-climbers',
     name: 'Wall Climbers',
     short: 'Escalada',
-    tagline: 'Escalá antes de que la pared se cierre.',
+    tagline: 'Abrí un hueco en la pared y trepá.',
     description:
-      'La pared se convierte en un mundo vertical lleno de trampas. Escalá, saltá y rescatá a ' +
-      'tu compañero mientras el peligro sube desde abajo. También en modo 1 contra 1.',
-    surfaces: ['wall'],
+      'Apuntá a una pared o al techo, marcá un recuadro y ahí se abre un hueco con otro mundo adentro. ' +
+      'Entre todos le agregan vigas, resortes y trampas, y después lo trepan antes de que suba el agua.',
+    surfaces: ['wall', 'ceiling'],
     defaultSurface: 'wall',
     minPlayers: 1,
-    maxPlayers: 2,
+    maxPlayers: 4,
     modes: [
-      { id: 'coop', name: 'Cooperativo', description: 'Escalen juntos y ayúdense.', duration: 0 },
-      { id: 'race', name: '1 contra 1', description: 'Gana quien llega primero.', duration: 0 },
+      { id: 'coop', name: 'En equipo', description: 'De 1 a 4. Tienen que llegar todos. Ocho niveles y tres vidas.', duration: 0, virtual: true },
+      { id: 'race', name: 'Carrera', description: 'De 2 a 4. Cuatro rondas: suma quien llega y quien hace caer con sus trampas.', duration: 0, minPlayers: 2, virtual: true },
     ],
-    status: 'coming-soon',
+    status: 'available',
     phase: 3,
     palette: ['#ffb300', '#ff3d7f', '#160b1e'],
-    features: ['8 mundos', 'Cooperativo y 1v1', 'Pared que se cierra'],
+    features: ['Pared o techo', 'Sin hoja impresa', 'Arman el mapa entre todos'],
+    free: true,
   },
 ]
 

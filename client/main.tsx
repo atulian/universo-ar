@@ -1,7 +1,7 @@
 import './app/storage'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/unbounded'
+import '@fontsource/bagel-fat-one/latin-400.css'
 import '@fontsource-variable/rubik'
 import './styles.css'
 import { App } from './app/App'

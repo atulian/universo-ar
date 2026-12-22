@@ -99,6 +99,8 @@ export function GameScreen(): ReactElement | null {
         view: () => session.hud.state.view,
         facing: () => session.camera?.facing ?? 'environment',
         flip: () => session.startFree(session.camera?.facing === 'user' ? 'environment' : 'user'),
+        gyro: () => session.gyroQuaternion(),
+        askGyro: () => session.askGyro(),
         setReady: (fn) => (session.freeReady = fn),
       },
     }
@@ -196,7 +198,7 @@ export function GameScreen(): ReactElement | null {
       return
     }
     if (phase === 'calibrating' && cornerApi.current?.tap(e.clientX, e.clientY)) return
-    if (phase === 'playing' && game && gamePointer.current === null) {
+    if ((phase === 'playing' || (phase === 'calibrating' && def?.warm)) && game && gamePointer.current === null) {
       if (game.onPointer({ kind: 'down', x: e.clientX, y: e.clientY, id: e.pointerId })) {
         gamePointer.current = e.pointerId
         return
@@ -288,7 +290,7 @@ export function GameScreen(): ReactElement | null {
             )}
           </div>
           <div style={{ minWidth: 44, display: 'flex', justifyContent: 'flex-end' }}>
-            {Hud && game && <Hud game={game} room={room} playerId={playerId} phase="top" />}
+            {Hud && game && (phase !== 'calibrating' || !def?.warm || hud.view !== 'none') && <Hud game={game} room={room} playerId={playerId} phase="top" />}
           </div>
         </div>
 
@@ -300,7 +302,7 @@ export function GameScreen(): ReactElement | null {
       </div>
 
       <div className="hud__center">
-        {phase === 'playing' && Hud && game && <Hud game={game} room={room} playerId={playerId} phase="center" />}
+        {(phase === 'playing' || (phase === 'calibrating' && def?.warm && hud.view !== 'none')) && Hud && game && <Hud game={game} room={room} playerId={playerId} phase="center" />}
         {lostDuringPlay && phase === 'playing' && (
           <div style={{ pointerEvents: 'none' }}>
             <Coach text="Volvé a apuntar a la hoja para seguir viendo el juego." />
@@ -331,13 +333,11 @@ export function GameScreen(): ReactElement | null {
             <h1 style={{ fontSize: 'var(--t-2xl)' }}>{gameInfo?.name ?? 'Partida'}</h1>
             <p style={{ color: 'var(--paper-dim)' }}>
               {free
-                ? canVirtual
-                  ? 'Activá la cámara y apuntale a alguien que tengas cerca, o practicá con un muñeco virtual.'
-                  : 'Activá la cámara: tu teléfono reconoce a la otra persona y ahí es donde se pega la pintura.'
+                ? def?.gate?.text
                 : 'Activá la cámara y apuntala a la hoja impresa: es la referencia que comparten todos los teléfonos para ver el juego en el mismo lugar.'}
             </p>
             <p className="muted" style={{ fontSize: 'var(--t-s)' }}>
-              La imagen se analiza en tu teléfono. No se envía ni se guarda.
+              La imagen de la cámara no sale de tu teléfono ni se guarda.
             </p>
             {camError && (
               <p className="badge badge--stop" role="alert" style={{ whiteSpace: 'normal', padding: '10px 14px', fontSize: 'var(--t-s)' }}>
@@ -349,7 +349,7 @@ export function GameScreen(): ReactElement | null {
             </button>
             {canVirtual && (
               <button type="button" className="btn btn--ghost" disabled={!session} onClick={startVirtual}>
-                <Icon name="eye" /> {free ? 'Practicar con un muñeco' : 'Ver en 3D sin cámara'}
+                <Icon name="eye" /> {(free && def?.gate?.virtual) || 'Ver en 3D sin cámara'}
               </button>
             )}
             {!free && (
@@ -385,7 +385,7 @@ export function GameScreen(): ReactElement | null {
         ) : (
           canVirtual && (
             <button type="button" className="btn btn--block" onClick={() => (startVirtual(), setMenu(false))}>
-              <Icon name="eye" /> {free ? 'Practicar con un muñeco' : 'Ver en 3D sin cámara'}
+              <Icon name="eye" /> {(free && def?.gate?.virtual) || 'Ver en 3D sin cámara'}
             </button>
           )
         )}

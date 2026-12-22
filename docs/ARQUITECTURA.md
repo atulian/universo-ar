@@ -261,13 +261,32 @@ Límites:
 - No hay oclusión: un mueble delante no frena la pintura si el reconocedor igual ve el cuerpo.
 - Probado en Chromium con una foto real como cámara. Falta probarlo en teléfonos físicos.
 
+## 6 ter. Wall Climbers (pared o techo, sin hoja)
+
+- `shared/climb.ts`: grilla de 10×15, nueve piezas, trampas en función del reloj compartido y la
+  física del personaje. La misma física corre en el teléfono (respuesta inmediata) y en las pruebas.
+- `server/games/climb.ts`: fases armar, cuenta, trepar y puntos; valida dónde se puede poner cada
+  pieza, cuánto se movió cada quien, llegadas, caídas y rescates.
+- `client/games/climb/anchor.ts`: el lugar se marca apuntando. El giroscopio mantiene el hueco fijo
+  al girar el teléfono. **No hay seguimiento de posición**: si la persona camina, el hueco la
+  acompaña, y cada teléfono marca su propio lugar. Por eso se juega de pie, uno al lado del otro,
+  apuntando a la misma referencia. Se puede volver a marcar en cualquier momento.
+- `client/games/climb/world.ts`: máscara de profundidad con un hueco que deja ver el mundo de adentro.
+- `client/games/warmup.ts`: partida local para practicar mientras se espera (también la usa Paintball).
+
+## 6 quater. La portada
+
+`client/ui/HouseScene.tsx` dibuja la casa abierta; cada piso es un juego y los botones HTML se ubican
+sobre cada cuarto, así funcionan con teclado, lector de pantalla y aunque no haya WebGL. Fuera de la
+partida rige `.app--site` (cobalto y amarillo); sobre la cámara el HUD sigue oscuro para leerse bien.
+
 ## 7. Fases
 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | 1 | Plataforma, salas, QR, motor AR compartido, calibración, demo "Laboratorio AR" | **Construida y probada en simulación.** Falta la prueba con teléfonos físicos (`PRUEBAS-FASE1.md`) |
 | 2 | Zombie Table Defense | Jugable; falta validar en teléfonos físicos |
-| 3 | Wall Climbers | Sin empezar (antes se hizo Paintball en casa) |
+| 3 | Wall Climbers | Jugable en equipo y en carrera; falta probarlo en teléfonos físicos |
 
 La demo de la Fase 1 ("Laboratorio AR") incluye:
 

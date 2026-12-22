@@ -55,7 +55,10 @@ export const PAINT_COUNTDOWN_MS = 5000
 export const KO_POINTS = 50
 /** Carga de la bomba por punto de daño. */
 export const BOMB_CHARGE = 1.1
-export const FALLS_TO_WIN = 5
+/** Modo por rondas: cada caída cierra la ronda y la siguiente arranca con cuenta regresiva. */
+export const ROUNDS_TO_WIN = 3
+export const ROUND_PAUSE_MS = 2600
+export const ROUND_COUNT_MS = 4000
 export const MAX_SPLATS = 120
 
 export function partMultiplier(part: number): number {
@@ -123,6 +126,8 @@ export interface PaintPlayerSnap {
 }
 
 export interface PaintSnapshot {
+  /** Ronda en curso (desde 1). */
+  round: number
   phase: 'count' | 'play'
   /** Milisegundos restantes (cuenta regresiva o partida); −1 = sin límite. */
   left: number

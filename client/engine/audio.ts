@@ -58,6 +58,10 @@ export type Sfx =
   | 'marker'
   | 'paint'
   | 'reload'
+  // Wall Climbers
+  | 'hop'
+  | 'step'
+  | 'boing'
 
 type Pos = { x: number; y: number; z: number }
 
@@ -207,6 +211,16 @@ class AudioEngine {
     if (!d) return
     const vary = 0.92 + Math.random() * 0.16
     switch (name) {
+      case 'hop':
+        this.tone(d, 'triangle', 320 * vary, 620 * vary, 0.11, 0.16)
+        break
+      case 'step':
+        this.noiseBurst(d, 0.08, 0.22, 900, 160)
+        break
+      case 'boing':
+        this.tone(d, 'triangle', 180, 760, 0.16, 0.28)
+        this.tone(d, 'sine', 760, 420, 0.22, 0.16, 0.12)
+        break
       case 'tap':
         this.tone(d, 'sine', 900, 600, 0.06, 0.18)
         break

@@ -2,9 +2,10 @@
 // También envía al servidor la pose del teléfono (en coordenadas del área) y el estado de
 // alineación, que el anfitrión ve en la lista de jugadores.
 
-import { Plane, Ray, Vector3 } from 'three'
+import { Plane, Ray, Vector3, type Quaternion } from 'three'
 import type { Calibration, Surface, Vec2 } from '../../shared/types'
 import { CameraError, CameraSource } from '../ar/CameraSource'
+import { DeviceOrientationSource } from '../ar/DeviceOrientation'
 import { MarkerTracker, type TrackingState } from '../ar/MarkerTracker'
 import { AreaGrid, CornerPins, SheetGuide } from '../ar/CalibrationGuide'
 import { Engine } from '../engine/Engine'
@@ -41,6 +42,8 @@ export class ARSession {
   /** Juego de cámara libre en curso; el juego avisa cuándo está listo para jugar. */
   free = false
   freeReady: () => boolean = () => false
+  /** Giro del teléfono para los juegos sin hoja. */
+  private gyro = new DeviceOrientationSource()
   private timers: ReturnType<typeof setInterval>[] = []
   private offFrame: () => void
   private offRender: () => void
@@ -110,6 +113,8 @@ export class ARSession {
 
   /** Cámara libre: video en vivo sin buscar la hoja (juegos que reconocen personas). */
   async startFree(facing: 'environment' | 'user' = 'environment'): Promise<void> {
+    // iPhone solo da el giroscopio si se pide dentro del mismo toque.
+    void this.askGyro()
     this.camera ??= new CameraSource(this.video)
     await this.camera.start(facing)
     this.free = true
@@ -118,6 +123,17 @@ export class ARSession {
     this.engine.setFree(false)
     this.engine.world.visible = true
     this.hud.set({ view: 'ar' })
+  }
+
+  async askGyro(): Promise<boolean> {
+    const ok = await this.gyro.requestPermission()
+    if (ok) this.gyro.start()
+    return ok
+  }
+
+  /** Orientación de la cámara, o null si el teléfono no la da. */
+  gyroQuaternion(): Quaternion | null {
+    return this.gyro.valid && performance.now() - this.gyro.lastAt < 1500 ? this.gyro.quaternion : null
   }
 
   startFreeVirtual(): void {
@@ -287,6 +303,7 @@ export class ARSession {
     for (const t of this.timers) clearInterval(t)
     this.offFrame()
     this.offRender()
+    this.gyro.stop()
     this.tracker?.dispose()
     this.camera?.stop()
     this.engine.dispose()
